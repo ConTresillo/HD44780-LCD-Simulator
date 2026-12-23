@@ -36,3 +36,8 @@ build/
 !/package.json
 !/package-lock.json
 !/tsconfig.json
+
+# Local database
+/backend/data/
+!.env.example
+!/tsconfig.base.json

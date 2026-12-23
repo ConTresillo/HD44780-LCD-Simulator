@@ -1,637 +1,119 @@
-# LCDsim — Full System Architecture
+# HD44780 LCD Simulator
 
----
+A simulator for HD44780 character LCDs, the ones in most Arduino kits. Click the
+screen and type, or flip the pins yourself and see what every bit means. Step-by-step
+guides darken the page, point at what to press, and move on when you press it.
+An AI assistant can answer questions, drive the same pins and start a guide of its own.
+The LCD is also an MCP server that other AI apps can use.
 
-# 1. System Definition
+This is a simulator. It does not talk to real hardware, and it finishes every
+instruction instantly, so the busy flag always reads "ready".
 
-LCDsim is a **stateful simulation system** that models an HD44780-style LCD controller and exposes it through a network interface to a frontend client.
+## Run it
 
-The system must replicate:
-
-* Byte-level command/data interaction
-* Internal memory behavior (DDRAM, CGRAM)
-* Cursor and addressing logic
-* Display control flags and modes
-* Non-linear memory-to-display mapping
-* Optional timing and hardware realism
-
-The system is not a renderer. It is a **controller simulation with a visual interface**.
-
----
-
-# 2. High-Level Architecture
-
-The system is divided into two deployable units:
+You need Node 22.13 or newer.
 
 ```
-Frontend (React UI)
-        ↓
-WebSocket API
-        ↓
-Backend (Simulation Engine)
+npm install
+npm run dev
 ```
 
-Internally, the backend is layered:
-
-```
-Interface Layer (WebSocket)
-        ↓
-Application Layer (Use Cases)
-        ↓
-Domain Core (LCD Engine)
-```
-
----
-
-# 3. Backend Architecture
-
----
-
-## 3.1 Domain Core (LCD Engine)
-
-This is the most critical layer. It defines the behavior of the LCD.
-
-### Responsibilities
-
-* Maintain full LCD state
-* Interpret command/data bytes
-* Perform memory operations
-* Control cursor and addressing
-* Enforce LCD rules and constraints
-
-### Core Principle
-
-The domain must behave exactly like hardware:
-
-* No UI assumptions
-* No network logic
-* No side effects outside state mutation
-
----
-
-### 3.1.1 LCD State Model
-
-The LCD state is a single structured object containing:
-
-* DDRAM (display memory)
-* CGRAM (custom characters)
-* Cursor position
-* Address pointer
-* Entry mode configuration
-* Display flags (display, cursor, blink)
-* Shift offset
-* Function set (bus width, lines, font)
-* Busy flag (future)
-* GPIO state (for advanced modes)
-
-This state is the **single source of truth**.
-
----
-
-### 3.1.2 Byte Input Model
-
-The domain accepts inputs defined by control signals:
-
-* RS (Register Select)
-
-  * 0 → command
-  * 1 → data
-* RW (Read/Write)
-* EN (Enable pulse)
-
-Each input cycle results in a **byte interpretation step**.
-
----
-
-### 3.1.3 Byte Dispatcher
-
-The dispatcher routes incoming bytes:
-
-* If RS = 0 → command handler
-* If RS = 1 → data write
-
-Responsibilities:
-
-* Decode instruction category
-* Route to appropriate handler
-* Maintain no business logic itself
-
----
-
-### 3.1.4 Command Handlers
-
-Each command is implemented independently:
-
-* Clear display
-* Return home
-* Entry mode set
-* Display control
-* Cursor/display shift
-* Function set
-* Set DDRAM/CGRAM address
-
-Handlers must:
-
-* Modify only relevant parts of state
-* Be deterministic
-* Be testable in isolation
-
----
-
-### 3.1.5 Memory Subsystem
-
-#### DDRAM
-
-* Stores display characters
-* Addressed non-linearly
-* Acts as backing memory, not direct screen
-
-#### CGRAM
-
-* Stores custom character patterns
-* Indexed and referenced like normal characters
-
----
-
-### 3.1.6 Address Mapper
-
-Converts:
-
-* (row, column) → DDRAM address
-* DDRAM address → visible cell
-
-Must support:
-
-* Non-linear layout
-* Hidden address ranges
-* Wrapping behavior
-
----
-
-### 3.1.7 Write Engine
-
-Handles:
-
-* Writing data into DDRAM/CGRAM
-* Cursor movement
-* Entry mode rules (increment/decrement)
-* Auto shift behavior
-
----
-
-### 3.1.8 Display Window Logic
-
-The visible screen is derived from:
-
-* DDRAM
-* Current shift offset
-* LCD dimensions
-
-This logic determines what the frontend receives.
-
----
-
-## 3.2 Application Layer
-
-This layer controls how the domain is used.
-
-### Responsibilities
-
-* Expose use cases
-* Manage simulation lifecycle
-* Emit events
-* Maintain logs
-* Apply configuration
-
----
-
-### 3.2.1 LCD Service
-
-Core service that provides:
-
-* sendCommand(byte)
-* writeData(byte)
-* setAddress(address)
-* clear()
-* reset()
-
-Internally:
-
-* Calls dispatcher
-* Updates state
-* Emits events
-
----
-
-### 3.2.2 Event System
-
-The system is event-driven.
-
-Events include:
-
-* STATE_UPDATED
-* COMMAND_EXECUTED
-* DATA_WRITTEN
-* ERROR
-* MODE_CHANGED
-
-Events are consumed by:
-
-* WebSocket layer
-* Logging system
-
----
-
-### 3.2.3 Log Service
-
-Captures:
-
-* Commands received
-* Data writes
-* Cursor movements
-* Errors
-* Mode transitions
-
-Logs are structured and streamable.
-
----
-
-### 3.2.4 Configuration Service
-
-Maintains runtime configuration:
-
-* Display size
-* Mode (software / VM / hardware)
-* Timing behavior
-* Feature toggles
-
-Configuration is separate from LCD state.
-
----
-
-## 3.3 Interface Layer (WebSocket API)
-
-This layer exposes the backend to the frontend.
-
----
-
-### 3.3.1 Connection Model
-
-* Persistent WebSocket connection
-* Server maintains session state
-* Each client subscribes to updates
-
----
-
-### 3.3.2 Message Types
-
-#### Client → Server
-
-* COMMAND (byte)
-* DATA (byte)
-* CONTROL (clear, reset, etc.)
-* CONFIG_UPDATE
-
----
-
-#### Server → Client
-
-* STATE_UPDATE
-* LOG_EVENT
-* ERROR
-
----
-
-### 3.3.3 State Synchronization
-
-Backend pushes updates on:
-
-* Every state change
-* Significant events
-
-Frontend does not poll.
-
----
-
-### 3.3.4 Serialization
-
-State is serialized as:
-
-* Raw memory arrays
-* Cursor position
-* Flags
-* Display window data
-
-No UI formatting is done here.
-
----
-
-## 3.4 Backend Constraints
-
-* Stateless protocols must not leak into domain
-* Domain must remain framework-independent
-* Single authoritative state
-* No duplication of logic in interface layer
-
----
-
-# 4. Frontend Architecture
-
----
-
-## 4.1 Responsibilities
-
-* Render LCD state
-* Capture user input
-* Send commands via API
-* Display logs and system info
-
----
-
-## 4.2 State Model
-
-Frontend maintains:
-
-* Latest server state snapshot
-* UI-specific state (selected cell, panels, theme)
-
-It does NOT:
-
-* Compute LCD logic
-* Modify domain state
-
----
-
-## 4.3 API Client
-
-A WebSocket client wrapper that:
-
-* Sends messages
-* Receives updates
-* Exposes subscription hooks
-
----
-
-## 4.4 UI Components
-
----
-
-### LCD Display
-
-* Grid-based rendering
-* Uses mapped display data
-* Supports cursor overlay
-* Supports custom characters
-
----
-
-### Control Panel
-
-* Command buttons
-* Byte input
-* Mode switches
-
----
-
-### GPIO Panel
-
-* Displays RS, RW, EN states
-* Allows manual toggling (advanced)
-
----
-
-### State Inspector
-
-* Shows:
-
-  * DDRAM
-  * CGRAM
-  * Cursor
-  * Flags
-
----
-
-### Log Panel
-
-* Displays event stream
-* Filterable and scrollable
-
----
-
-### CGRAM Editor
-
-* Pixel editor for custom characters
-* Sends updates to backend
-
----
-
-## 4.5 Rendering Model
-
-Rendering is purely derived:
-
-```
-Server State → UI Components → Render
+Open http://localhost:5173. Nothing needs configuring: without an AI key the assistant
+runs in a small practice mode. To set up the real one, copy `backend/.env.example`
+to `backend/.env` and fill in what you want.
+
+| Setting | What it turns on |
+| --- | --- |
+| `LLM_API_KEY` | The assistant, using Groq or any OpenAI-compatible API (`LLM_BASE_URL`, `LLM_MODEL`) |
+| `TYPESAFE_API_KEY` | A second guardrail that uses TypeSafe AI's Jev model |
+| `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` and their secrets | Sign-in |
+| `ADMIN_EMAILS` | Who can open `/admin` |
+| `AUTH_DEV_LOGIN=true` | Sign in as anyone, for testing on your own computer |
+
+Other commands: `npm test`, `npm run typecheck`, `npm run build`, `npm start`
+(serves the built site and API together), `npm run cli` (an LCD in the terminal).
+
+## Add an LCD
+
+Add one entry to the list in `core/src/catalog.ts`. The menu, the drawing, the
+memory view, the assistant and the MCP tools all read from that list.
+
+```ts
+{ id: '24x2', name: '24 × 2', cols: 24, rows: run(24, 0x00, 0x40), functionSet: TWO_LINES,
+  controller: 'hd44780', note: 'Shown in the guide.' },
 ```
 
-No mutation happens in UI.
+`rows` says which memory address each row starts at. That is the only thing that
+differs between HD44780 displays. For a different chip, implement `LcdController`
+from `core/src/controller.ts` and register it in the same file.
 
----
+Themes (`frontend/src/themes.ts`), guides (`core/src/lessons.ts`) and the control
+keys (`core/src/commands.ts`) are lists too. What a byte means is written once, in
+`core/src/hd44780/instructions.ts`: the chip, the explanations, the command list and
+the assistant all read it.
 
-# 5. Data Flow
+A guide step says what to achieve, such as "send 0x48 as a character". The page works
+out which pin to point at from how the pins are set now, so a wrong click never breaks
+a guide. The assistant writes guides in the same form with its `start_guide` tool.
 
----
+## Use it from another AI app (MCP)
 
-## 5.1 Write Flow
+Over stdio, for example in Claude Desktop's config:
 
-```
-User Input
- → UI Event
-   → WebSocket Send
-     → Interface Handler
-       → Application Service
-         → Domain Dispatcher
-           → State Mutation
-             → Event Emit
-               → WebSocket Broadcast
-                 → UI Update
+```json
+{ "mcpServers": { "lcd": { "command": "npm", "args": ["run", "-s", "mcp", "--prefix", "/path/to/HD44780-LCD-Simulator"] } } }
 ```
 
----
+Or over HTTP at `http://localhost:3000/mcp`. Each connection gets its own LCD.
 
-## 5.2 Read Flow
-
-```
-Domain State
- → Application Layer
-   → Interface Serialization
-     → WebSocket Push
-       → UI Store
-         → Render
-```
-
----
-
-# 6. Modes of Operation
-
----
-
-## 6.1 Software Mode
-
-* Direct command execution
-* No timing simulation
-
----
-
-## 6.2 VM Mode
-
-* Simulated microcontroller behavior
-* Includes:
-
-  * EN pulse handling
-  * Byte assembly (4-bit mode)
-  * Timing delays
-
----
-
-## 6.3 Hardware Mode
-
-* External device interaction
-* Backend acts as bridge
-* Uses serial/GPIO adapters
-
----
-
-# 7. Infrastructure Layer
-
----
-
-## 7.1 Theme System (Frontend)
-
-* CSS variable-based
-* Runtime switching
-* No hardcoded styles in components
-
----
-
-## 7.2 Character Maps
-
-* ROM character definitions
-* Glyph lookup tables
-
----
-
-## 7.3 Storage
-
-* Save/load configurations
-* Persist themes and settings
-
----
-
-## 7.4 Hardware Adapters (Backend)
-
-* Serial communication
-* GPIO interfaces
-* Pluggable adapters
-
----
-
-# 8. File Structure
-
----
-
-## Backend
+## How it fits together
 
 ```
-backend/
-├── domain/
-├── application/
-├── interface/ws/
-├── infrastructure/
-└── server.ts
+core/       The LCD itself: controller, models, driver, script language, font. No dependencies.
+backend/    MCP server and tools, assistant, guardrails, accounts, quota, admin API.
+frontend/   The website. Runs `core` in the browser.
 ```
 
----
+The LCD you see runs in your browser. When you ask the assistant something, the page
+sends the LCD's current state. The server puts it in a temporary LCD, lets the model
+call the MCP tools on it, and returns the bytes that were sent. The page replays
+those bytes on your LCD, so the assistant can do nothing you could not do with the pins.
 
-## Frontend
+### Who can ask how much
 
-```
-frontend/
-├── presentation/
-├── api/
-├── hooks/
-├── state/
-└── main.tsx
-```
+| Role | Questions per day | How to get it |
+| --- | --- | --- |
+| Guest | 5 | Just open the page |
+| Signed in | 15 | Sign in without a verified email |
+| Verified | 50 | Sign in with a verified email |
+| Admin | 500 | Verified email listed in `ADMIN_EMAILS`, or promoted by an admin |
 
----
+All limits are settings. There is also a cap per network for guests and one for the
+whole site. Days end at midnight UTC. A question that fails is given back; one that
+the guardrails block still counts.
 
-# 9. System Constraints
+### Guardrails
 
----
+- Questions: length and rate limits, checks for prompt injection, then Jev if it is set up.
+- Tools: the model can only touch a temporary LCD, with checked arguments and a cap on steps and bytes.
+- Answers: checked for leaked instructions and keys, then Jev. A blocked answer's bytes are dropped too.
 
-* Domain logic is isolated and pure
-* Backend owns all simulation state
-* Frontend is a passive consumer
-* Communication is event-driven
-* No duplicated logic across layers
-* Renderer does not mutate state
+No filter catches every attack. The main protection is that the model has no access
+to anything except that LCD.
 
----
+Questions are stored for 30 days (`LOG_RETENTION_DAYS`) and shown to admins. The page
+tells people this. Network addresses are stored only as keyed hashes.
 
-# 10. Execution Strategy
+## Put it online
 
----
+Run `npm run build`, then `npm start` with `NODE_ENV=production` and `PUBLIC_URL` set
+to your address, on a host that runs Node and has a persistent disk. Accounts and
+quotas are in an SQLite file (`DATABASE_PATH`). Set `TRUST_PROXY=1` behind a proxy.
 
-## Phase 1
+A static host alone, such as Vercel, can serve the simulator and the guide. The assistant,
+accounts and admin page need the server; forward `/api` and `/mcp` to it.
 
-* Domain core (minimal LCD behavior)
+## Known gaps
 
-## Phase 2
-
-* Application services + logging
-
-## Phase 3
-
-* WebSocket interface
-
-## Phase 4
-
-* Basic frontend rendering
-
-## Phase 5
-
-* Full command support + mapping
-
-## Phase 6
-
-* Advanced features (CGRAM, timing, modes)
-
----
-
-# Final System Model
-
-* Backend = LCD controller simulation
-* Frontend = visualization + control interface
-* Communication = real-time event stream
-* Domain = hardware-accurate behavior core
-
----
-
-# 11. AI Integration (Phase 2)
-The simulator now includes an AI Agent capable of controlling the LCD via natural language.
-
-### Configuration
-1. Create a `.env` file in the `backend/` directory.
-2. Add your Google API Key: `GOOGLE_API_KEY=your_key_here`.
-3. The system prompt can be tuned in `backend/ai/agent.ts` via the `SYSTEM_PROMPT` constant.
-
-### Usage
-In any CLI (Local or Remote), use the `ai` prefix:
-```bash
-ai write a welcome message on the first line and center it
-ai clear the screen then blink the cursor
-```
-
-### AI Pipeline Flow
-`User Input → Backend Agent → LLM (ReAct) → JSON Payload → Validator → CLI Executor → LCD Service`
-
+- Japanese characters and some Greek letters in the font show as an outlined box.
+- Instruction timing is described but not simulated.

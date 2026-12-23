@@ -1,149 +1,62 @@
+import { useState } from 'react';
+import { AccountDialog } from './components/AccountDialog';
+import { LcdDisplay } from './components/LcdDisplay';
+import { Status } from './components/Status';
+import { Navbar } from './components/Navbar';
+import { SettingsDialog } from './components/SettingsDialog';
+import { AssistantWidget } from './panels/AssistantWidget';
+import { CommandList } from './panels/CommandList';
+import { ControlPanel } from './panels/ControlPanel';
+import { GuidePanel } from './panels/GuidePanel';
+import { InterpreterPanel } from './panels/InterpreterPanel';
+import { LogDrawer } from './panels/LogDrawer';
+import { SignalHub } from './panels/SignalHub';
+import { Spotlight } from './components/Spotlight';
+import { GuideProvider } from './state/app-state';
+import { setUi, showTab, useUi, type Tab } from './state/ui';
+
+const TABS: [Tab, string][] = [['pins', 'Pins'], ['decode', 'Explain'], ['guide', 'Guide'], ['controls', 'Controls'], ['logs', 'Logs']];
+
 /**
- * App.tsx — Root composition.
- * Providers → Layout → Features.
+ * Laptop: interpreter | display and bus | controls, with the log drawer below.
+ * Tablet: the left panel stays and tabs swap the rest. Phone: one tab at a time
+ * under the display. The CSS decides; `tab` is ignored where everything fits.
  */
-import React from 'react';
-import { ThemeProvider } from './app/ThemeProvider';
-import { StoreProvider } from './store/store';
-import { Navbar } from './components/layout/Navbar';
-import { DisplayPanel } from './features/display/DisplayPanel';
-import { ControlPanel } from './features/controls/ControlPanel';
-import { InterpreterPanel } from './features/state/InterpreterPanel';
-import { CgramEditorPanel } from './features/state/CgramEditorPanel';
-import { LogPanel } from './features/logs/LogPanel';
-import { AIContainer } from './features/ai/AIContainer';
-
-export default function App() {
-  return (
-    <ThemeProvider>
-      <StoreProvider>
-        <AppShell />
-      </StoreProvider>
-    </ThemeProvider>
-  );
-}
-
-function AppShell() {
-  const [isLogExpanded, setIsLogExpanded] = React.useState(false);
+export function App() {
+  const { tab, left, logsOpen } = useUi();
+  const [dialog, setDialog] = useState<'settings' | 'account' | null>(() =>
+    new URLSearchParams(location.search).get('signin') === 'failed' ? 'account' : null);
 
   return (
-    <div style={{
-      height: '100vh',
-      display: 'flex',
-      flexDirection: 'column',
-      background: 'var(--app-bg)',
-      color: 'var(--app-text)',
-      fontFamily: '"Outfit", sans-serif',
-      overflow: 'hidden',
-    }}>
-      <Navbar />
-      
-      <main style={{
-        flex: 1,
-        display: 'grid',
-        gridTemplateColumns: '320px 1fr 260px',
-        gridTemplateRows: '1fr auto',
-        width: '100%',
-        boxSizing: 'border-box',
-        overflow: 'hidden',
-      }}>
-        {/* LEFT: LIVE INTERPRETER & AI CHAT */}
-        <aside style={{ 
-          borderRight: '1px solid var(--app-border)', 
-          background: 'var(--app-surface)',
-          padding: '16px',
-          overflowY: 'hidden', // Parent is hidden, children scroll
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 20
-        }}>
-          <InterpreterPanel />
-        </aside>
-
-        {/* CENTER: PRIMARY FLOW (LCD -> BUS -> INPUT) */}
-        <section style={{ 
-          display: 'flex', 
-          flexDirection: 'column', 
-          alignItems: 'center', 
-          padding: '20px',
-          gap: 24,
-          background: 'var(--app-bg)',
-          overflowY: 'auto',
-          position: 'relative'
-        }}>
-          <DisplayPanel />
-        </section>
-
-        {/* RIGHT: Quick Controls */}
-        <aside style={{ 
-          borderLeft: '1px solid var(--app-border)', 
-          background: 'var(--app-surface)',
-          padding: '16px',
-          overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 32
-        }}>
-          <ControlPanel />
-          <CgramEditorPanel />
-        </aside>
-
-        {/* BOTTOM: Collapsible Log Panel */}
-        <div style={{ 
-          gridColumn: '1 / -1',
-          borderTop: '1px solid var(--app-border)',
-          background: 'var(--app-surface)',
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          height: isLogExpanded ? '280px' : '36px',
-          transition: 'height 300ms cubic-bezier(0.4, 0, 0.2, 1)'
-        }}>
-          {/* Collapse Toggle */}
-          <button 
-            onClick={() => setIsLogExpanded(!isLogExpanded)}
-            style={{
-              position: 'absolute',
-              top: -12,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              background: 'var(--app-border)',
-              border: 'none',
-              borderRadius: '12px',
-              color: 'var(--app-text)',
-              fontSize: '10px',
-              fontWeight: 'bold',
-              padding: '2px 12px',
-              cursor: 'pointer',
-              zIndex: 10,
-              boxShadow: '0 -2px 10px rgba(0,0,0,0.1)'
-            }}
-          >
-            {isLogExpanded ? '▼ HIDE LOGS' : '▲ SHOW LOGS'}
-          </button>
-          
-          <div style={{ flex: 1, overflow: 'hidden', display: isLogExpanded ? 'block' : 'none' }}>
-            <LogPanel />
-          </div>
-          {!isLogExpanded && (
-            <div style={{ 
-              height: '36px', 
-              display: 'flex', 
-              alignItems: 'center', 
-              padding: '0 16px',
-              fontSize: '11px',
-              color: 'var(--app-muted)',
-              fontWeight: 'bold',
-              letterSpacing: '0.05em'
-            }}>
-              SYSTEM LOGS (COLLAPSED)
+    <GuideProvider>
+      <div className="app" data-tab={tab}>
+        <Navbar onSettings={() => setDialog('settings')} onAccount={() => setDialog('account')} />
+        <main className="workspace">
+          <div className="lcd-area"><LcdDisplay /><Status /></div>
+          <aside className="left" aria-label="Explanations and guide">
+            <div className="segments left-switch" role="group" aria-label="Left panel">
+              <button aria-pressed={left === 'decode'} onClick={() => setUi({ left: 'decode' })}>Explain</button>
+              <button aria-pressed={left === 'commands'} onClick={() => setUi({ left: 'commands' })}>Commands</button>
+              <button aria-pressed={left === 'guide'} onClick={() => setUi({ left: 'guide' })}>Guide</button>
             </div>
-          )}
-        </div>
-      </main>
-
-      {/* FLOATING AI ASSISTANT OVERLAY */}
-      <AIContainer />
-    </div>
+            {left === 'decode' ? <InterpreterPanel /> : left === 'commands' ? <section className="card"><h2 className="label">All commands</h2><CommandList /></section> : <GuidePanel />}
+          </aside>
+          <section className="center" aria-label="Pins">
+            <SignalHub />
+          </section>
+          <aside className="right" aria-label="Controls">
+            <ControlPanel />
+          </aside>
+          <LogDrawer open={logsOpen} onToggle={() => setUi({ logsOpen: !logsOpen })} />
+        </main>
+        <nav className="tabs" aria-label="Sections">
+          {TABS.map(([id, name]) => <button key={id} className={`tab-${id}`} aria-current={tab === id} onClick={() => showTab(id)}>{name}</button>)}
+        </nav>
+        <AssistantWidget onSignIn={() => setDialog('account')} onLog={() => showTab('logs')} />
+      </div>
+      <SettingsDialog open={dialog === 'settings'} onClose={() => setDialog(null)} />
+      <Spotlight />
+      <AccountDialog open={dialog === 'account'} onClose={() => setDialog(null)} />
+    </GuideProvider>
   );
 }
