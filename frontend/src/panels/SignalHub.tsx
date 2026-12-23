@@ -1,30 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useStrobe } from '../components/strobe';
 import { charCode, glyphFor } from '@lcd/core';
 import { dots } from '../components/LcdDisplay';
-import { bin, hex } from '../format';
+import { Panel } from '../components/Panel';
+import { bin } from '../format';
 import { useSimulator } from '../state/app-state';
 
 const BITS = [7, 6, 5, 4, 3, 2, 1, 0];
 
 /** The pins, and the same byte as hex, decimal, binary and a character. Change any and the rest follow. */
 export function SignalHub() {
-  const { sim, pins, shown, view, history } = useSimulator();
-  const [enable, setEnable] = useState(false);
-  const [latched, setLatched] = useState<number | null>(null);
+  const { sim, pins, shown, view } = useSimulator('pins', 'shown', 'view');
   const fourBit = view.registers.busWidth === 4;
 
-  useEffect(() => {
-    if (latched === null) return;
-    const timer = setTimeout(() => setLatched(null), 2500);
-    return () => clearTimeout(timer);
-  }, [latched]);
-
-  const pulse = () => { sim.pulse(); setEnable(false); setLatched(sim.getState().history[0]?.id ?? null); };
-  const last = history.find((h) => h.id === latched);
-
   return (
-    <div className="card hub">
-      <div className="bus-row">
+    <Panel id="pins">
+    <div className="hub">
         <div className="bus" data-guide="bus" role="group" aria-label="Data bus">
           {BITS.map((bit) => {
             const off = fourBit && bit < 4;
@@ -42,22 +33,36 @@ export function SignalHub() {
         <div className="signals">
           <Signal pin="RS" name={pins.rs ? 'Character' : 'Command'} on={pins.rs} onToggle={() => sim.setPins({ rs: !pins.rs })} />
           <Signal pin="RW" name={pins.rw ? 'Read' : 'Write'} on={pins.rw} onToggle={() => sim.setPins({ rw: !pins.rw })} />
-          <Signal pin="EN" name={enable ? 'High' : 'Low'} on={enable} onToggle={() => (enable ? pulse() : setEnable(true))} />
+          <EnablePin />
         </div>
-      </div>
-      <div className="byte-row">
-        <Values fourBit={fourBit} />
-        <svg className="byte-glyph" viewBox="-7 -7 62 92" aria-hidden="true">
-          <path className="dots-off" d={dots(Array(8).fill(31) as number[])} /><path className="dots-on" d={dots(glyphFor(shown.pins.data, view.customGlyphs))} />
-        </svg>
-        <button className="pulse" data-guide="pulse" data-high={enable || undefined} onClick={pulse}>PULSE EN</button>
-      </div>
-      <p className="next" role="status">
-        {shown.hint ? <><span>Would send</span> <b>{hex(shown.pins.data)}, {shown.decoded.name}</b></>
-          : last ? <b className="done">✓ {last.title}</b>
-            : <><span>{enable ? 'EN is high. When it drops:' : 'Next pulse:'}</span> <b>{shown.decoded.name}</b></>}
-      </p>
+      <PulseButton />
+      <Values fourBit={fourBit} />
     </div>
+    </Panel>
+  );
+}
+
+/** Click to raise EN and look, click again to let it fall. */
+function EnablePin() {
+  const { sim, enable, ...strobe } = useStrobe();
+  return (
+    <div className="signal">
+      <button className="cap strobe" {...strobe} aria-pressed={enable} aria-label={`EN: ${enable ? 'High' : 'Low'}`} data-guide="EN" onClick={() => sim.setEnable(!enable)}>EN</button>
+      <span>{enable ? 'High' : 'Low'}</span>
+    </div>
+  );
+}
+
+/** The same line as one press: EN is high while the button is down, and the chip reads when it is let go. */
+function PulseButton() {
+  const { sim, enable, ...strobe } = useStrobe();
+  const raised = useRef(false);
+  const slideOff = () => { if (raised.current) sim.releaseEnable(); raised.current = false; };
+  return (
+    <button className="pulse strobe" {...strobe} data-guide="pulse"
+      onPointerDown={(e) => { if (e.button === 0 && !enable) { raised.current = true; sim.setEnable(true); } }}
+      onPointerLeave={slideOff} onPointerCancel={slideOff}
+      onClick={() => { raised.current = false; sim.pulse(); }}>Pulse EN</button>
   );
 }
 
@@ -79,7 +84,7 @@ const FIELDS = {
 type Field = keyof typeof FIELDS;
 
 function Values({ fourBit }: { fourBit: boolean }) {
-  const { sim, pins } = useSimulator();
+  const { sim, pins, shown, view } = useSimulator('pins', 'shown', 'view');
   const [draft, setDraft] = useState<{ field: Field; text: string; value: number } | null>(null);
   const value = fourBit ? pins.data >> 4 : pins.data;
   // What is being typed wins, until something else changes the pins.
@@ -103,6 +108,9 @@ function Values({ fourBit }: { fourBit: boolean }) {
           </label>
         );
       })}
+      <svg viewBox="-7 -7 62 92" aria-hidden="true">
+        <path className="dots-off" d={dots(Array(8).fill(31) as number[])} /><path className="dots-on" d={dots(glyphFor(shown.pins.data, view.customGlyphs))} />
+      </svg>
     </div>
   );
 }

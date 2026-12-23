@@ -19,7 +19,7 @@ const focusable = (el: HTMLElement) => (el.matches('button, input') ? el : el.qu
  */
 export function Spotlight() {
   const { guide, stepIndex, passed, pass, start, next, quit } = useGuide();
-  const { sim, pins, view } = useSimulator();
+  const { sim, pins, view } = useSimulator('pins', 'view');
   const card = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const measure = useRef(() => {});
@@ -45,7 +45,9 @@ export function Spotlight() {
       if (passed || step?.look || !el || last === 'screen') card.current?.querySelector<HTMLElement>('[data-main]')?.focus({ preventScroll: true });
       else focusable(el)?.focus({ preventScroll: true });
     }, 60);
-    return () => clearTimeout(timer);
+    // Panels may still be opening, so look again once they have settled.
+    const settle = setTimeout(() => targets.map(find).findLast(Boolean)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 340);
+    return () => { clearTimeout(timer); clearTimeout(settle); };
   }, [key]); // eslint-disable-line -- key covers targets, step and passed
 
   // Follow the target while the page scrolls, resizes or changes under it.
@@ -66,7 +68,8 @@ export function Spotlight() {
         if (b.top - GAP - h >= EDGE) at.top = b.top - GAP - h;
         else if (b.left + b.width + GAP + w <= innerWidth - EDGE) at = { left: b.left + b.width + GAP, top: clamp(b.top, bottom - h) };
         else if (b.left - GAP - w >= EDGE) at = { left: b.left - GAP - w, top: clamp(b.top, bottom - h) };
-        else at.top = bottom - h - EDGE;
+        // No free side: sit at whichever end covers less of it.
+        else at.top = EDGE + h - b.top < b.top + b.height - (bottom - h - EDGE) ? EDGE : bottom - h - EDGE;
       }
       setCardAt((old) => (old && Math.abs(old.left - at.left) < 1 && Math.abs(old.top - at.top) < 1 ? old : at));
     };
@@ -120,7 +123,7 @@ export function Spotlight() {
         <div className="shade" onClick={nudge} style={{ inset: `${box.top + box.height}px 0 0 0` }} />
         <div className="shade" onClick={nudge} style={{ left: 0, top: box.top, width: Math.max(0, box.left), height: box.height }} />
         <div className="shade" onClick={nudge} style={{ left: box.left + box.width, right: 0, top: box.top, height: box.height }} />
-        {(passed || step.look) && <div className="shade clear" style={{ ...box }} />}
+        {(passed || step.look) && <div className="shade" style={{ ...box }} />}
         <div className="ring" ref={ring} data-press={(!passed && !step.look) || undefined} style={{ ...box }} />
       </>}
       <div className="guide-card" ref={card} role="dialog" aria-label={guide.title} style={cardAt ?? { left: 0, top: 0, visibility: 'hidden' }}>

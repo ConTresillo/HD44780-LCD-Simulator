@@ -7,12 +7,13 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/orbitron": "^5.3.1",
     "@fontsource-variable/outfit": "^5.3.1",
-    "@fontsource/share-tech-mono": "^5.3.1",
     "@lcd/core": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

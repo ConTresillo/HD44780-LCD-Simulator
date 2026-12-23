@@ -1,0 +1,24 @@
+# Render reads this to create the site. It runs on the free plan: the server sleeps
+# when nobody is visiting and takes about a minute to wake, so everything worth
+# keeping lives in Postgres (Neon) and not on this server's disk.
+services:
+  - type: web
+    name: hd44780-lcd-simulator
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node --import tsx backend/src/main.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.24.0
+      # Render asks for these once, when the site is created.
+      - key: DATABASE_URL
+        sync: false
+      - key: NEON_AUTH_URL
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: LLM_API_KEY
+        sync: false

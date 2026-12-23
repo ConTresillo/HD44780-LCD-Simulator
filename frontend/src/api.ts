@@ -5,7 +5,7 @@ export type Role = 'guest' | 'member' | 'verified' | 'admin' | 'blocked';
 export interface Me {
   role: Role; name: string | null; email: string | null; signedIn: boolean; isAdmin: boolean;
   quota: Quota; roleLimits: Record<Role, number>; maxMessage: number; practiceMode: boolean; retentionDays: number;
-  providers: { id: string; label: string }[]; devLogin: boolean;
+  providers: { id: string; label: string }[]; emailCodes: boolean; devLogin: boolean;
 }
 export interface Step { tool: string; model?: string; writes: Write[] }
 export type Outcome = 'answered' | 'blocked-input' | 'blocked-output' | 'failed';
@@ -40,6 +40,8 @@ export const api = {
   me: () => request<Me>('GET', '/me'),
   ask: (body: { message: string; conversation: string; model: string; snapshot: Snapshot }) => request<Answer>('POST', '/assistant', body),
   signOut: () => request('POST', '/auth/sign-out', {}),
+  sendCode: (email: string) => request('POST', '/auth/email', { email }),
+  signInWithCode: (email: string, code: string) => request('POST', '/auth/email/verify', { email, code }),
   devSignIn: (email: string, verified: boolean) => request('POST', '/auth/dev', { email, verified }),
   admin: {
     summary: () => request<{ today: Totals; week: Totals }>('GET', '/admin/summary'),

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createLcd } from '@lcd/core';
+import { loadConfig } from '../src/config.js';
 import { Quota } from '../src/accounts/quota.js';
 import type { Principal } from '../src/accounts/roles.js';
-import { openDatabase } from '../src/database.js';
-import { FakeModel, start } from './helpers.js';
+import { emptyDatabase, FakeModel, start } from './helpers.js';
 
 let site: Awaited<ReturnType<typeof start>>;
 const chat = () => ({ chat: new FakeModel([{ content: 'ok' }]) });
@@ -33,16 +34,27 @@ describe('quota', () => {
     site = await start({}, { chat: new FakeModel([new Error('down')]) });
     expect((await site.browser().ask('a')).body).toMatchObject({ outcome: 'failed', quota: { used: 0 } });
   });
-  it('resets at midnight UTC and honours the site-wide cap', () => {
+  it('resets at midnight UTC and honours the site-wide cap', async () => {
     let now = Date.parse('2026-01-01T23:59:00Z');
-    const quota = new Quota(openDatabase(':memory:'), { roles: { guest: 1, member: 1, verified: 9, admin: 9, blocked: 0 }, guestNetwork: 9, site: 2 }, () => now);
+    const quota = new Quota(await emptyDatabase(), { roles: { guest: 1, member: 1, verified: 9, admin: 9, blocked: 0 }, guestNetwork: 9, site: 2 }, () => now);
     const who = (id: number, role: Principal['role'] = 'verified'): Principal => ({ subject: `user:${id}`, role, userId: id, name: null, email: null });
-    expect(quota.spend(who(1), 'n').ok && quota.spend(who(2), 'n').ok).toBe(true);
-    expect(quota.spend(who(3), 'n')).toEqual({ ok: false, reason: 'site' });
-    expect(quota.status(who(1)).resetsAt).toBe('2026-01-02T00:00:00.000Z');
+    expect((await quota.spend(who(1), 'n')).ok && (await quota.spend(who(2), 'n')).ok).toBe(true);
+    expect(await quota.spend(who(3), 'n')).toEqual({ ok: false, reason: 'site' });
+    expect((await quota.status(who(3))).used).toBe(0);
+    expect((await quota.status(who(1))).resetsAt).toBe('2026-01-02T00:00:00.000Z');
     now += 120_000;
-    expect(quota.spend(who(3), 'n').ok).toBe(true);
-    expect(quota.spend(who(4, 'blocked'), 'n').ok).toBe(false);
+    expect((await quota.spend(who(3), 'n')).ok).toBe(true);
+    expect((await quota.spend(who(4, 'blocked'), 'n')).ok).toBe(false);
+  });
+});
+
+describe('questions sent at once', () => {
+  it('never get past the limit', async () => {
+    site = await start({ QUOTA_GUEST: '3' }, chat());
+    const me = site.browser();
+    await me.get('/api/me');
+    const answers = await Promise.all(Array.from({ length: 8 }, () => me.ask('a')));
+    expect(answers.filter((a) => a.status === 200)).toHaveLength(3);
   });
 });
 
@@ -104,7 +116,7 @@ describe('request safety', () => {
     expect(codes.filter((c) => c === 429)).toHaveLength(2);
   });
   it('has no dev sign-in in production or on a public address', async () => {
-    site = await start({ NODE_ENV: 'production' }, chat());
+    site = await start({ NODE_ENV: 'production', DATABASE_URL: 'postgres://unused' }, chat());
     expect((await site.browser().signIn('boss@example.com')).status).toBe(404);
     await site.close();
     site = await start({ PUBLIC_URL: 'https://lcd.example.com' }, chat());
@@ -144,5 +156,72 @@ describe('Google and GitHub sign-in', () => {
     const me = site.browser();
     await me.get('/api/auth/google/start');
     expect((await me.get('/api/auth/google/callback?code=c&state=wrong')).headers.get('location')).toBe('/?signin=failed');
+  });
+});
+
+describe('sign-in by emailed code', () => {
+  const env = { NEON_AUTH_URL: 'https://auth.example.test/db/auth', AUTH_DEV_LOGIN: 'false' };
+  const fakeNeon = () => {
+    const real = globalThis.fetch;
+    const asked: { path: string; origin: string; body: any }[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (!u.startsWith(env.NEON_AUTH_URL)) return real(url, init);
+      const body = JSON.parse(String(init!.body));
+      asked.push({ path: u.slice(env.NEON_AUTH_URL.length), origin: new Headers(init!.headers).get('origin')!, body });
+      if (u.endsWith('/send-verification-otp')) return body.email.startsWith('down') ? new Response('', { status: 500 }) : Response.json({ success: true });
+      return body.otp === '123456' ? Response.json({ token: 't', user: { id: 'n1', email: body.email, name: '' } }) : Response.json({ code: 'INVALID_OTP' }, { status: 400 });
+    });
+    return asked;
+  };
+  it('sends a code, refuses a wrong one, and signs in with the right one', async () => {
+    const asked = fakeNeon();
+    site = await start(env, chat());
+    const me = site.browser();
+    expect((await me.get('/api/me')).body.emailCodes).toBe(true);
+    expect((await me.request('POST', '/api/auth/email', { email: 'Ann@Example.com' })).status).toBe(200);
+    expect(asked[0]).toEqual({ path: '/email-otp/send-verification-otp', origin: 'http://localhost:5173', body: { email: 'ann@example.com', type: 'sign-in' } });
+    expect((await me.request('POST', '/api/auth/email/verify', { email: 'ann@example.com', code: '000000' })).status).toBe(400);
+    expect((await me.get('/api/me')).body.role).toBe('guest');
+    expect((await me.request('POST', '/api/auth/email/verify', { email: 'ann@example.com', code: '123456' })).status).toBe(200);
+    expect((await me.get('/api/me')).body).toMatchObject({ role: 'verified', name: 'ann', email: 'ann@example.com' });
+  });
+  it('makes a listed address an admin, and nobody else', async () => {
+    fakeNeon();
+    site = await start(env, chat());
+    const boss = site.browser();
+    await boss.request('POST', '/api/auth/email/verify', { email: 'boss@example.com', code: '123456' });
+    expect((await boss.get('/api/me')).body.role).toBe('admin');
+  });
+  it('limits codes per address and checks what it is given', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const asked = fakeNeon();
+    site = await start(env, chat());
+    const send = async (email: string) => (await site.browser().request('POST', '/api/auth/email', { email })).status;
+    expect(await send('nope')).toBe(400);
+    expect(await send('down@example.com')).toBe(502);
+    expect([await send('a@example.com'), await send('A@example.com'), await send('a@example.com')]).toEqual([200, 200, 200]);
+    expect(await send('b@example.com')).toBe(429);
+    expect(asked).toHaveLength(4);
+  });
+  it('is off without Neon Auth', async () => {
+    site = await start({}, chat());
+    expect((await site.browser().get('/api/me')).body.emailCodes).toBe(false);
+    expect((await site.browser().request('POST', '/api/auth/email', { email: 'a@example.com' })).status).toBe(404);
+  });
+});
+
+describe('hosting settings', () => {
+  it('uses the address Render gives, unless one is set', () => {
+    const on = { RENDER_EXTERNAL_URL: 'https://lcd.onrender.com' };
+    expect(loadConfig(on)).toMatchObject({ publicUrl: 'https://lcd.onrender.com', secureCookies: true, clientIpHeader: 'cf-connecting-ip' });
+    expect(loadConfig({ ...on, PUBLIC_URL: 'https://lcd.example.com' }).publicUrl).toBe('https://lcd.example.com');
+    expect(loadConfig({}).clientIpHeader).toBe('');
+    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/DATABASE_URL/);
+  });
+  it('counts guests by the address in the host\'s header', async () => {
+    site = await start({ QUOTA_GUEST: '1', QUOTA_GUEST_NETWORK: '1', CLIENT_IP_HEADER: 'x-real-ip' }, chat());
+    const from = async (ip: string) => { const b = site.browser(); return (await b.request('POST', '/api/assistant', { message: 'hi', conversation: b.conversation, model: '16x2', snapshot: createLcd('16x2').snapshot() }, { 'X-Real-IP': ip })).status; };
+    expect([await from('1.1.1.1'), await from('1.1.1.1'), await from('2.2.2.2')]).toEqual([200, 429, 200]);
   });
 });

@@ -11,8 +11,9 @@ import { charCode } from './charset.js';
 
 const PARTS = {
   screen: 'the LCD screen', status: 'the status panel', explain: 'the explanation panel', bus: 'the data bus', values: 'the hex, decimal and character boxes',
-  pulse: 'PULSE EN', RS: 'RS', RW: 'RW', EN: 'EN',
+  pulse: 'Pulse EN', RS: 'RS', RW: 'RW', EN: 'EN',
   D7: 'D7', D6: 'D6', D5: 'D5', D4: 'D4', D3: 'D3', D2: 'D2', D1: 'D1', D0: 'D0',
+  text: 'the text box', address: 'the address box', demos: 'the demos',
   start: 'the Start key', reset: 'the Reset key', characters: 'the custom characters', ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`character-${i}`, `custom character ${i}`])), editor: 'the pixel editor', logs: 'the system log',
 } as const;
 
@@ -109,5 +110,5 @@ export function nextMove(step: GuideStep, pins: BusPins, view: LcdView): NextMov
     const left = wrong.length > 1 ? `. ${wrong.length} pins to go` : '';
     return { targets: [`D${bit}`], say: `Click D${bit} to make it ${(goal.data >> bit) & 1}${left}`, pins: { ...pins, data: pins.data ^ (1 << bit) } };
   }
-  return { targets: ['pulse'], say: 'Press PULSE EN, so the chip reads the pins' };
+  return { targets: ['pulse'], say: 'Press Pulse EN, so the chip reads the pins' };
 }

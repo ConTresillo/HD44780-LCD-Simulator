@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { createLcd } from '@lcd/core';
 import { loadConfig } from '../src/config.js';
-import { openDatabase } from '../src/database.js';
+import { openDatabase, type Database } from '../src/database.js';
 import { createApp } from '../src/http/app.js';
 import type { ChatModel, Completion, Message, ToolSpec } from '../src/assistant/model.js';
 import type { Guard } from '../src/guards/guard.js';
@@ -23,9 +23,17 @@ export class FakeModel implements ChatModel {
 export const call = (name: string, args: unknown, id = 'c1') =>
   ({ toolCalls: [{ id, name, arguments: typeof args === 'string' ? args : JSON.stringify(args) }] });
 
+/** Starting Postgres takes a moment, so each test file shares one and empties it between tests. */
+let shared: Promise<Database> | undefined;
+export async function emptyDatabase(): Promise<Database> {
+  const db = await (shared ??= openDatabase({ url: '', folder: 'memory://' }));
+  await db.query('TRUNCATE meta, users, sessions, usage, interactions RESTART IDENTITY');
+  return db;
+}
+
 export async function start(env: Record<string, string> = {}, overrides: { chat?: ChatModel; guards?: Guard[] } = {}) {
-  const db = openDatabase(':memory:');
-  const app = createApp(loadConfig({ PUBLIC_URL: 'http://localhost:5173', AUTH_DEV_LOGIN: 'true', ADMIN_EMAILS: 'boss@example.com', ...env }), db, overrides);
+  const db = await emptyDatabase();
+  const app = await createApp(loadConfig({ PUBLIC_URL: 'http://localhost:5173', AUTH_DEV_LOGIN: 'true', ADMIN_EMAILS: 'boss@example.com', ...env }), db, overrides);
   const server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

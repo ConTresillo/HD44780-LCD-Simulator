@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SKILLS } from '../src/mcp/skills.js';
 import { start } from './helpers.js';
 
 let close: (() => Promise<unknown>) | undefined;
@@ -19,7 +20,7 @@ describe('MCP server', () => {
       return client;
     };
     const [a, b] = await Promise.all([connect(), connect()]);
-    expect((await a.listTools()).tools.length).toBe(12);
+    expect((await a.listTools()).tools.length).toBe(14);
     await a.callTool({ name: 'change_display', arguments: { model: '20x4' } });
     await a.callTool({ name: 'start_display' });
     const printed = text(await a.callTool({ name: 'print_text', arguments: { text: 'row four', row: 3 } }));
@@ -29,6 +30,30 @@ describe('MCP server', () => {
     for (let i = 0; i < 8; i++) expect((await a.callTool({ name: 'print_text', arguments: { text: 'x'.repeat(160) } })).isError).toBe(false);
     expect(text(await b.callTool({ name: 'read_display' }))).toMatchObject({ model: '16x2', display: 'off' });
     await Promise.all([a.close(), b.close()]);
+  });
+  it('does a whole job in one call, and offers every skill both ways', async () => {
+    const site = await start();
+    close = site.close;
+    const client = new Client({ name: 't', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${site.base}/mcp`)));
+    const job = (steps: unknown[]) => client.callTool({ name: 'run_steps', arguments: { steps } });
+    const done = text(await job([
+      { do: 'start' }, { do: 'character', slot: 0, rows: [0, 10, 31, 31, 14, 4, 0, 0] },
+      { do: 'print', text: 'I \u0000 LCDs', row: 0, col: 4 }, { do: 'print', text: '65%', row: 1, col: 0 }, { do: 'byte', rs: true, byte: 0x21 },
+      { do: 'display', cursor: true },
+    ]));
+    expect(done.now.screen).toEqual(['    I ① LCDs    ', '65%!            ']);
+    expect(done.now.cursor).toBe('on');
+    const failed = await job([{ do: 'clear' }, { do: 'print', text: 'x', row: 3, col: 0 }]);
+    expect(failed.isError).toBe(true);
+    expect((failed.content as { text: string }[])[0]!.text).toMatch(/Step 2 \(print\).*2 rows/);
+    const { prompts } = await client.listPrompts();
+    expect(prompts.length).toBe(SKILLS.length);
+    for (const { id, how } of SKILLS) {
+      expect(((await client.callTool({ name: 'use_skill', arguments: { skill: id } })).content as { text: string }[])[0]!.text).toContain(how);
+      expect(JSON.stringify((await client.getPrompt({ name: id })).messages)).toContain(how.slice(0, 40));
+    }
+    await client.close();
   });
   it('refuses other websites', async () => {
     const site = await start();

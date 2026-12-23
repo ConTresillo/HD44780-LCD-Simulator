@@ -34,7 +34,7 @@ export function AssistantWidget({ onSignIn, onLog }: { onSignIn(): void; onLog()
 }
 
 function Chat({ open, onSignIn, onLog }: { open: boolean; onSignIn(): void; onLog(): void }) {
-  const { sim, model } = useSimulator();
+  const { sim, model } = useSimulator('model');
   const { me, offline, refresh, setQuota } = useSession();
   const guide = useGuide();
   const begin = (g: NonNullable<Answer['guide']>) => guide.start('lesson' in g ? g.lesson : g);

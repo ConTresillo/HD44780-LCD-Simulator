@@ -35,11 +35,11 @@ export function assistantRoutes(assistant: Assistant, quota: Quota, identify: Id
   router.post('/', allow('assistant:use'), perMinute(10, (req, res) => res.locals.who.userId === null ? identify.network(req) : res.locals.who.subject), async (req, res) => {
     const { who } = res.locals;
     const body = Body.parse(req.body);
-    const spend = quota.spend(who, identify.network(req));
-    if (!spend.ok) return void res.status(429).json({ error: FULL[spend.reason], quota: quota.status(who) });
+    const spend = await quota.spend(who, identify.network(req));
+    if (!spend.ok) return void res.status(429).json({ error: FULL[spend.reason], quota: await quota.status(who) });
     const answer = await assistant.ask({ who, ...body });
-    if (answer.outcome === 'failed') spend.refund();
-    res.json({ ...answer, quota: quota.status(who) });
+    if (answer.outcome === 'failed') await spend.refund();
+    res.json({ ...answer, quota: await quota.status(who) });
   });
   return router;
 }

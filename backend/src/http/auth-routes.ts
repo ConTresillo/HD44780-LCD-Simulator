@@ -1,27 +1,58 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
+import type { EmailCodes } from '../accounts/email-codes.js';
 import type { SignInProvider } from '../accounts/providers.js';
 import type { Users } from '../accounts/users.js';
 import type { Identify } from './context.js';
-import { readCookie } from './context.js';
+import { perMinute, readCookie } from './context.js';
 
 const FLOW = 'lcd_oauth';
+const Email = z.email('That does not look like an email address.').trim().toLowerCase().max(254);
+const Ask = z.object({ email: Email });
+const Check = z.object({ email: Email, code: z.string().trim().regex(/^\d{4,8}$/, 'The code is only digits.') });
 
-export function authRoutes(providers: SignInProvider[], users: Users, identify: Identify, devLogin: boolean): Router {
+export function authRoutes(providers: SignInProvider[], users: Users, identify: Identify, { devLogin, codes }: { devLogin: boolean; codes: EmailCodes | null }): Router {
   const router = Router();
   const find = (id: string) => providers.find((p) => p.id === id);
 
-  router.post('/sign-out', (req, res) => {
-    identify.signOut(req, res);
+  router.post('/sign-out', async (req, res) => {
+    await identify.signOut(req, res);
     res.json({ ok: true });
   });
 
+  if (codes) {
+    const network = (req: Request) => identify.network(req);
+    // Limits by network stop floods; by address, they stop someone filling a stranger's inbox.
+    const address = (req: Request) => Ask.parse(req.body).email;
+    router.post('/email', perMinute(5, network), perMinute(3, address, 10), async (req, res) => {
+      try {
+        await codes.send(Ask.parse(req.body).email);
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('[sign-in]', (error as Error).message);
+        res.status(502).json({ error: 'The code could not be sent. Try again in a moment.' });
+      }
+    });
+    router.post('/email/verify', perMinute(10, network), perMinute(10, address, 10), async (req, res) => {
+      const { email, code } = Check.parse(req.body);
+      try {
+        const identity = await codes.verify(email, code);
+        if (!identity) return void res.status(400).json({ error: 'That code is wrong or too old. Check it, or ask for a new one.' });
+        await identify.signIn(res, (await users.signIn(identity)).id);
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('[sign-in]', (error as Error).message);
+        res.status(502).json({ error: 'The code could not be checked. Try again in a moment.' });
+      }
+    });
+  }
+
   if (devLogin) {
-    router.post('/dev', (req, res) => {
+    router.post('/dev', async (req, res) => {
       if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return void res.sendStatus(404);
       const { email, verified } = z.object({ email: z.email(), verified: z.boolean() }).parse(req.body);
-      identify.signIn(res, users.signIn({ provider: 'dev', providerId: email, email, emailVerified: verified, name: email.split('@')[0]! }).id);
+      await identify.signIn(res, (await users.signIn({ provider: 'dev', providerId: email, email, emailVerified: verified, name: email.split('@')[0]! })).id);
       res.json({ ok: true });
     });
   }
@@ -44,7 +75,7 @@ export function authRoutes(providers: SignInProvider[], users: Users, identify: 
     const genuine = expected.length > 0 && given.length === expected.length && timingSafeEqual(given, expected);
     if (!provider || id !== provider.id || !genuine || typeof code !== 'string') return void res.redirect('/?signin=failed');
     try {
-      identify.signIn(res, users.signIn(await provider.identify(code, verifier)).id);
+      await identify.signIn(res, (await users.signIn(await provider.identify(code, verifier))).id);
       res.redirect('/');
     } catch (error) {
       console.error('[sign-in]', (error as Error).message);

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { ZodError } from 'zod';
+import { NeonEmailCodes } from '../accounts/email-codes.js';
 import { configuredProviders } from '../accounts/providers.js';
 import { Quota } from '../accounts/quota.js';
 import { can } from '../accounts/roles.js';
@@ -22,20 +23,21 @@ import { authRoutes } from './auth-routes.js';
 import { Identify, perMinute, sameOrigin } from './context.js';
 
 /** Wires everything together. This is the only place that picks concrete classes. */
-export function createApp(config: Config, db: Database, overrides: { chat?: ChatModel; guards?: Guard[] } = {}) {
+export async function createApp(config: Config, db: Database, overrides: { chat?: ChatModel; guards?: Guard[] } = {}) {
   const users = new Users(db, config.adminEmails);
   const interactions = new Interactions(db);
   const quota = new Quota(db, config.quota);
-  const identify = new Identify(users, databaseSecret(db), config.secureCookies);
+  const identify = new Identify(users, await databaseSecret(db), config.secureCookies, config.clientIpHeader);
   const providers = configuredProviders(config);
+  const codes = config.neonAuthUrl ? new NeonEmailCodes(config.neonAuthUrl, config.publicUrl) : null;
   const guards = overrides.guards ?? [injectionGuard, leakGuard(SYSTEM_PROMPT), ...(config.jev.apiKey ? [new JevGuard(config.jev)] : [])];
   const chat = overrides.chat ?? (config.llm.apiKey ? new OpenAiCompatibleModel(config.llm) : new PracticeModel());
   const assistant = new Assistant(chat, new GuardPipeline(guards), interactions);
 
   const forget = () => {
     const cutoff = Date.now() - config.retentionDays * 24 * 60 * 60 * 1000;
-    interactions.forgetBefore(cutoff);
-    quota.forgetBefore(cutoff);
+    Promise.all([interactions.forgetBefore(cutoff), quota.forgetBefore(cutoff)])
+      .catch((error: Error) => console.error('[server] could not clear old records:', error.message));
   };
   forget();
   setInterval(forget, 6 * 60 * 60 * 1000).unref();
@@ -63,15 +65,15 @@ export function createApp(config: Config, db: Database, overrides: { chat?: Chat
   api.use(sameOrigin(config.publicUrl), express.json({ limit: '32kb' }), identify.middleware);
   api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   api.get('/health', (_req, res) => { res.json({ ok: true }); });
-  api.get('/me', (_req, res) => {
+  api.get('/me', async (_req, res) => {
     const { who } = res.locals;
     res.json({
       role: who.role, name: who.name, email: who.email, signedIn: who.userId !== null, isAdmin: can(who.role, 'admin:read'),
-      quota: quota.status(who), roleLimits: config.quota.roles, maxMessage: MAX_MESSAGE, practiceMode: assistant.practice,
-      retentionDays: config.retentionDays, providers: providers.map(({ id, label }) => ({ id, label })), devLogin: config.devLogin,
+      quota: await quota.status(who), roleLimits: config.quota.roles, maxMessage: MAX_MESSAGE, practiceMode: assistant.practice,
+      retentionDays: config.retentionDays, providers: providers.map(({ id, label }) => ({ id, label })), emailCodes: codes !== null, devLogin: config.devLogin,
     });
   });
-  api.use('/auth', authRoutes(providers, users, identify, config.devLogin));
+  api.use('/auth', authRoutes(providers, users, identify, { devLogin: config.devLogin, codes }));
   api.use('/assistant', assistantRoutes(assistant, quota, identify));
   api.use('/admin', adminRoutes(users, interactions));
   api.use((_req, res) => { res.status(404).json({ error: 'Not found.' }); });

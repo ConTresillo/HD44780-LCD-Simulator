@@ -8,6 +8,8 @@ import { moveCounter, shiftWindow, validAddress, type State } from './state.js';
 export interface Instruction {
   id: string;
   name: string;
+  /** For tight spots. */
+  short: string;
   /** (byte & mask) === match selects this instruction. */
   mask: number;
   match: number;
@@ -29,7 +31,7 @@ const addressBits = (count: number, what: string): BitField[] =>
 
 export const INSTRUCTIONS: readonly Instruction[] = [
   {
-    id: 'clear', name: 'Clear display', mask: 0xff, match: 0x01, micros: 1520,
+    id: 'clear', name: 'Clear display', short: 'Clear', mask: 0xff, match: 0x01, micros: 1520,
     summary: () => 'Fills the display memory with spaces and sends the cursor to the top left.',
     bits: () => fixed('00000001'),
     execute: (_, s) => {
@@ -38,13 +40,13 @@ export const INSTRUCTIONS: readonly Instruction[] = [
     },
   },
   {
-    id: 'home', name: 'Return home', mask: 0xfe, match: 0x02, micros: 1520,
+    id: 'home', name: 'Return home', short: 'Home', mask: 0xfe, match: 0x02, micros: 1520,
     summary: () => 'Sends the cursor to the top left and undoes any scrolling. The text stays.',
     bits: () => [...fixed('0000001'), ignored],
     execute: (_, s) => void Object.assign(s.r, { addressCounter: 0, target: 'DDRAM', shift: 0 }),
   },
   {
-    id: 'entry-mode', name: 'Entry mode set', mask: 0xfc, match: 0x04, micros: 37,
+    id: 'entry-mode', name: 'Entry mode set', short: 'Entry mode', mask: 0xfc, match: 0x04, micros: 37,
     summary: (b) => `After each character the cursor moves ${on(b, 1) ? 'right' : 'left'}${on(b, 0) ? ' and the whole display scrolls with it' : ''}.`,
     bits: (b) => [...fixed('000001'),
       flag(b, 1, 'I/D', 'Cursor moves right', 'Cursor moves left'),
@@ -52,7 +54,7 @@ export const INSTRUCTIONS: readonly Instruction[] = [
     execute: (b, s) => void Object.assign(s.r, { increment: on(b, 1), autoShift: on(b, 0) }),
   },
   {
-    id: 'display-control', name: 'Display control', mask: 0xf8, match: 0x08, micros: 37,
+    id: 'display-control', name: 'Display control', short: 'Display', mask: 0xf8, match: 0x08, micros: 37,
     summary: (b) => `Display ${on(b, 2) ? 'on' : 'off'}, cursor ${on(b, 1) ? 'on' : 'off'}, blink ${on(b, 0) ? 'on' : 'off'}. Text in memory is kept.`,
     bits: (b) => [...fixed('00001'),
       flag(b, 2, 'D', 'Display on', 'Display off'),
@@ -61,7 +63,7 @@ export const INSTRUCTIONS: readonly Instruction[] = [
     execute: (b, s) => void Object.assign(s.r, { displayOn: on(b, 2), cursorOn: on(b, 1), blinkOn: on(b, 0) }),
   },
   {
-    id: 'shift', name: 'Cursor or display shift', mask: 0xf0, match: 0x10, micros: 37,
+    id: 'shift', name: 'Cursor or display shift', short: 'Shift', mask: 0xf0, match: 0x10, micros: 37,
     summary: (b) => `Moves the ${on(b, 3) ? 'whole display' : 'cursor'} one place ${on(b, 2) ? 'right' : 'left'}. Memory does not change.`,
     bits: (b) => [...fixed('0001'),
       flag(b, 3, 'S/C', 'Move the display', 'Move the cursor'),
@@ -76,7 +78,7 @@ export const INSTRUCTIONS: readonly Instruction[] = [
     },
   },
   {
-    id: 'function-set', name: 'Function set', mask: 0xe0, match: 0x20, micros: 37,
+    id: 'function-set', name: 'Function set', short: 'Function set', mask: 0xe0, match: 0x20, micros: 37,
     summary: (b) => `Use ${on(b, 4) ? 8 : 4} data wires, ${on(b, 3) ? 'two lines' : 'one line'}, and the ${on(b, 2) ? '5x10' : '5x8'} font.`,
     bits: (b) => [...fixed('001'),
       flag(b, 4, 'DL', '8-bit bus (D7-D0)', '4-bit bus (D7-D4 only)'),
@@ -90,13 +92,13 @@ export const INSTRUCTIONS: readonly Instruction[] = [
     },
   },
   {
-    id: 'cgram-address', name: 'Set CGRAM address', mask: 0xc0, match: 0x40, micros: 37,
+    id: 'cgram-address', name: 'Set CGRAM address', short: 'CGRAM', mask: 0xc0, match: 0x40, micros: 37,
     summary: (b) => `Next data goes to character memory: custom character ${(b & 0x3f) >> 3}, pixel row ${b & 7}.`,
     bits: () => [...fixed('01'), ...addressBits(6, 'Character memory')],
     execute: (b, s) => void Object.assign(s.r, { addressCounter: b & 0x3f, target: 'CGRAM' }),
   },
   {
-    id: 'ddram-address', name: 'Set DDRAM address', mask: 0x80, match: 0x80, micros: 37,
+    id: 'ddram-address', name: 'Set DDRAM address', short: 'DDRAM', mask: 0x80, match: 0x80, micros: 37,
     summary: (b) => `Moves the cursor to display address ${hex(b & 0x7f)}.`,
     bits: () => [...fixed('1'), ...addressBits(7, 'Display memory')],
     execute: (b, s) => void Object.assign(s.r, { addressCounter: validAddress(b & 0x7f, s.r.lines), target: 'DDRAM' }),

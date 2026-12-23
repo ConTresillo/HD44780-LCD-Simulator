@@ -59,6 +59,13 @@ describe('tool calling', () => {
     expect(chat.seen).toHaveLength(6);
     expect(chat.seen[5]!.tools).toEqual([]);
   });
+  it('makes the model wrap up once one question has used enough tokens', async () => {
+    const chat = new FakeModel([{ ...call('clear_display', {}), tokens: 45_000 }, { content: 'Done' }]);
+    site = await start({}, { chat });
+    const { body } = await site.browser().ask('big');
+    expect(body).toMatchObject({ outcome: 'answered', reply: 'Done', quota: { used: 1, limit: 20 } });
+    expect(chat.seen.map((s) => s.tools.length > 0)).toEqual([true, false]);
+  });
   it('remembers only its own replies from the same person and chat', async () => {
     const chat = new FakeModel([{ content: 'First answer' }, { content: 'Second' }, { content: 'Third' }]);
     site = await start({}, { chat });

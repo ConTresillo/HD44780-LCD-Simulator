@@ -4,7 +4,7 @@ import { cursorSpot } from '../state/screen';
 
 /** Everything the chip currently holds, in words. */
 export function Status() {
-  const { view } = useSimulator();
+  const { view } = useSimulator('view');
   const { registers: r, rows } = view;
   const spot = cursorSpot(view);
   const range = (row: typeof rows[number]) => `${hex(row[0]!.address)} – ${hex(row.at(-1)!.address)}`;
@@ -15,5 +15,5 @@ export function Status() {
     ['Line 1', range(rows[0]!)],
     ['Line 2', r.lines === 2 && rows[1] ? range(rows[1]) : 'not in use'],
   ];
-  return <dl className="card lcd-state" data-guide="status">{items.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+  return <dl className="card lcd-state" data-guide="status">{items.map(([k, v]) => <div key={k} data-key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }

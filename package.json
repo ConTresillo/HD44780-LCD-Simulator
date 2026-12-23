@@ -15,7 +15,7 @@
     "start": "npm start -w backend",
     "mcp": "npm run -s mcp -w backend",
     "cli": "npm run -s cli -w backend",
-    "test": "npm test -w core && npm test -w backend",
+    "test": "npm test -w core && npm test -w backend && npm test -w frontend",
     "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {

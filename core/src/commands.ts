@@ -15,6 +15,8 @@ export interface Command {
   /** Set for toggles: is it on now? */
   on?(r: Registers): boolean;
   times?: number;
+  /** Makes sense to do several times in a row. */
+  repeats?: true;
 }
 export interface CommandGroup { title: string; columns: 2 | 3; commands: Command[] }
 
@@ -31,16 +33,19 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     { id: 'blink', name: 'Blink', label: () => 'Blink', on: (r) => r.blinkOn, byte: (r) => display(r, { blinkOn: !r.blinkOn }) },
   ] },
   { title: 'Move', columns: 3, commands: [
-    send('cursor-left', 'cursor left', '← Move', 0x10), send('cursor-right', 'cursor right', 'Move →', 0x14), send('home', 'Home', 'Home', 0x02),
-    send('scroll-left', 'scroll left', '« Scroll', 0x18), send('scroll-right', 'scroll right', 'Scroll »', 0x1c),
+    { ...send('cursor-left', 'cursor left', '← Cursor', 0x10), repeats: true }, { ...send('cursor-right', 'cursor right', 'Cursor →', 0x14), repeats: true }, send('home', 'Home', 'Home', 0x02),
+    { ...send('scroll-left', 'scroll left', '« Scroll', 0x18), repeats: true }, { ...send('scroll-right', 'scroll right', 'Scroll »', 0x1c), repeats: true },
     send('clear', 'Clear', 'Clear', 0x01),
   ] },
-  { title: 'Setup', columns: 2, commands: [
-    { id: 'direction', name: 'writing direction', label: (r) => (r.increment ? 'Writes right' : 'Writes left'), on: (r) => r.increment, byte: (r) => entry(r, { increment: !r.increment }) },
+  { title: 'Setup', columns: 3, commands: [
+    { id: 'direction', name: 'typing direction', label: (r) => (r.increment ? 'Type →' : 'Type ←'), on: (r) => r.increment, byte: (r) => entry(r, { increment: !r.increment }) },
     { id: 'auto-scroll', name: 'Auto-scroll', label: () => 'Auto-scroll', on: (r) => r.autoShift, byte: (r) => entry(r, { autoShift: !r.autoShift }) },
     { id: 'lines', name: 'number of lines', label: (r) => (r.lines === 2 ? '2 lines' : '1 line'), on: (r) => r.lines === 2, byte: (r) => setup(r, { lines: r.lines === 2 ? 1 : 2 }) },
     { id: 'bus-width', name: 'bus width', label: (r) => `${r.busWidth}-bit bus`, on: (r) => r.busWidth === 8, byte: (r) => setup(r, { busWidth: r.busWidth === 8 ? 4 : 8 }) },
+    // The tall font only exists with one line, so turning it on also picks one line.
+    { id: 'font', name: 'font', label: (r) => (r.tallFont ? '5×10 font' : '5×8 font'), on: (r) => r.tallFont, byte: (r) => setup(r, r.tallFont ? { tallFont: false } : { tallFont: true, lines: 1 }) },
   ] },
 ];
 
+/** Makes sure a chip in an unknown state ends up in 8-bit mode. */
 export const INIT: Command = send('init', '3x 0x30', '3x 0x30', 0x30, 3);

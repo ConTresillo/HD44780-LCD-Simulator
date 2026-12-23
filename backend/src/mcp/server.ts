@@ -2,9 +2,26 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CONTROLS, createLcd, findInstruction, LESSONS, INSTRUCTIONS, models, readScreen, type GuidePlan, type Trace } from '@lcd/core';
 import { z } from 'zod';
 import type { LcdSession } from './session.js';
+import { SKILLS, skillText } from './skills.js';
 
 const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, '0')}`;
 const byte = z.number().int().min(0).max(255);
+/** Models write this line as 0 and 1 or as false and true. Both are clear, so both work. */
+const rs = z.union([z.literal(0), z.literal(1), z.boolean()]).transform((v): 0 | 1 => (v ? 1 : 0));
+
+const place = { row: z.number().int().min(0).max(3), col: z.number().int().min(0).max(39) };
+const glyph = z.array(z.number().int().min(0).max(31)).length(8);
+/** Everything the single tools do, as steps that can go in one call. */
+const Job = z.array(z.discriminatedUnion('do', [
+  z.object({ do: z.literal('start') }),
+  z.object({ do: z.literal('clear') }),
+  z.object({ do: z.literal('print'), text: z.string().min(1).max(160), row: place.row.optional(), col: place.col.optional() }),
+  z.object({ do: z.literal('move'), ...place }),
+  z.object({ do: z.literal('display'), on: z.boolean().default(true), cursor: z.boolean().default(false), blink: z.boolean().default(false) }),
+  z.object({ do: z.literal('shift'), what: z.enum(['display', 'cursor']), direction: z.enum(['left', 'right']), times: z.number().int().min(1).max(40).default(1) }),
+  z.object({ do: z.literal('character'), slot: z.number().int().min(0).max(7), rows: glyph }),
+  z.object({ do: z.literal('byte'), rs, byte }),
+])).min(1).max(20);
 
 /** A guide for the web page to run: a built-in lesson, or steps written for this learner. */
 export type PageGuide = GuidePlan | { lesson: string };
@@ -15,7 +32,7 @@ const GuideInput = {
   lesson: z.enum(LESSONS.map((l) => l.id) as [string, ...string[]]).optional().describe('Run a built-in guide. It resets the display.'),
   title: z.string().trim().min(1).max(60).optional(),
   steps: z.array(z.discriminatedUnion('do', [
-    z.object({ do: z.literal('send'), rs: z.union([z.literal(0), z.literal(1)]), byte, ...step }),
+    z.object({ do: z.literal('send'), rs, byte, ...step }),
     z.object({ do: z.literal('type'), text: z.string().min(1).max(20), ...step }),
     z.object({ do: z.literal('press'), control, ...step }),
     z.object({ do: z.literal('look'), control, ...step }),
@@ -40,7 +57,7 @@ const describeTrace = (t: Trace) => `RS=${t.rs ? 1 : 0} ${hex(t.byte)} ${t.title
  */
 export function createLcdMcpServer(session: LcdSession, { longLived = false, onGuide }: { longLived?: boolean; onGuide?(guide: PageGuide): void } = {}): McpServer {
   const server = new McpServer({ name: 'lcd-lab', version: '2.0.0' }, {
-    instructions: 'Controls a simulated HD44780 character LCD. A new display is off: call start_display before printing. Every tool reports the exact bytes it sent, so you can teach with them.',
+    instructions: 'Controls a simulated HD44780 character LCD. A new display is off: call start_display before printing. Use run_steps to do a whole job in one call, and use_skill for how to do a job well. Every tool reports the exact bytes it sent, so you can teach with them.',
   });
 
   const text = (value: unknown, isError = false) =>
@@ -66,14 +83,45 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
 
   server.registerTool('explain_byte', {
     ...readOnly, description: 'Explain what a byte does without sending it: the instruction it encodes and the meaning of each bit.',
-    inputSchema: { byte, rs: z.union([z.literal(0), z.literal(1)]).default(0).describe('0 = instruction, 1 = data') },
-  }, async ({ byte: b, rs }) => {
-    const found = rs ? undefined : findInstruction(b);
+    inputSchema: { byte, rs: rs.default(0).describe('0 = instruction, 1 = data') },
+  }, async ({ byte: b, rs: level }) => {
+    const found = level ? undefined : findInstruction(b);
     const decoded = found
       ? { name: found.name, summary: found.summary(b), bits: found.bits(b), typicalMicroseconds: found.micros }
-      : createLcd(session.model.id).preview({ data: b, rs: rs === 1, rw: false });
+      : createLcd(session.model.id).preview({ data: b, rs: level === 1, rw: false });
     return text({ byte: hex(b), binary: b.toString(2).padStart(8, '0'), ...decoded });
   });
+
+  const printAt = (words: string, row?: number, col?: number) => {
+    if (row !== undefined || col !== undefined) session.driver.moveTo(row ?? 0, col ?? 0);
+    session.driver.print(words);
+  };
+
+  server.registerTool('use_skill', {
+    ...readOnly, inputSchema: { skill: z.enum(SKILLS.map((s) => s.id) as [string, ...string[]]) },
+    description: `Read a short playbook before a job you are unsure how to do well. ${SKILLS.map((s) => `${s.id}: ${s.when}`).join('; ')}.`,
+  }, async ({ skill }) => text(skillText(SKILLS.find((s) => s.id === skill)!)));
+
+  server.registerTool('run_steps', {
+    ...changes, inputSchema: { steps: Job },
+    description: 'Do a whole job in one call, up to 20 steps in order. Prefer this over calling the single tools one after another. "start" runs start-up and clears; "print" takes row and col from 0; "character" stores a 5x8 drawing, printed later as \\u0000 to \\u0007.',
+  }, async ({ steps }) => act('run_steps', () => steps.forEach((s, i) => {
+    const { driver } = session;
+    try {
+      switch (s.do) {
+        case 'start': return driver.begin();
+        case 'clear': return driver.clear();
+        case 'print': return printAt(s.text, s.row, s.col);
+        case 'move': return driver.moveTo(s.row, s.col);
+        case 'display': return driver.display(s.on, s.cursor, s.blink);
+        case 'shift': return driver.shift(s.what, s.direction, s.times);
+        case 'character': return driver.defineCharacter(s.slot, s.rows);
+        case 'byte': return void driver.send(s.rs === 1, s.byte);
+      }
+    } catch (error) {
+      throw new Error(`Steps before number ${i + 1} ran. Step ${i + 1} (${s.do}) did not: ${(error as Error).message}`);
+    }
+  })));
 
   server.registerTool('list_displays', { ...readOnly, description: 'List the LCD models that can be connected.', inputSchema: {} },
     async () => text(models.list().map(({ id, name, cols, rows, note }) => ({ id, name, cols, rows: rows.length, note }))));
@@ -90,12 +138,9 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
   server.registerTool('print_text', {
     ...changes, description: 'Print text. Give row and col (from 0) to position it first; otherwise it continues at the cursor. Custom characters are written as \\u0000 to \\u0007.',
     inputSchema: { text: z.string().min(1).max(160), row: z.number().int().min(0).max(3).optional(), col: z.number().int().min(0).max(39).optional() },
-  }, async ({ text: words, row, col }) => act('print_text', () => {
-    if (row !== undefined || col !== undefined) session.driver.moveTo(row ?? 0, col ?? 0);
-    session.driver.print(words);
-  }));
+  }, async ({ text: words, row, col }) => act('print_text', () => printAt(words, row, col)));
 
-  server.registerTool('move_cursor', { ...changes, description: 'Move the cursor to a row and column, both from 0.', inputSchema: { row: z.number().int().min(0).max(3), col: z.number().int().min(0).max(39) } },
+  server.registerTool('move_cursor', { ...changes, description: 'Move the cursor to a row and column, both from 0.', inputSchema: place },
     async ({ row, col }) => act('move_cursor', () => session.driver.moveTo(row, col)));
 
   server.registerTool('clear_display', { ...changes, description: 'Erase all text and send the cursor to the top left.', inputSchema: {} },
@@ -111,13 +156,13 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
 
   server.registerTool('define_character', {
     ...changes, description: 'Draw a custom 5x8 character into slot 0-7. rows is 8 numbers 0-31, top to bottom; bit 4 is the left pixel. Print it afterwards with print_text using \\u0000-\\u0007.',
-    inputSchema: { slot: z.number().int().min(0).max(7), rows: z.array(z.number().int().min(0).max(31)).length(8) },
+    inputSchema: { slot: z.number().int().min(0).max(7), rows: glyph },
   }, async ({ slot, rows }) => act('define_character', () => session.driver.defineCharacter(slot, rows)));
 
   server.registerTool('send_byte', {
     ...changes, description: 'Send one raw byte, for teaching the low-level protocol. rs 0 = instruction, 1 = data.',
-    inputSchema: { byte, rs: z.union([z.literal(0), z.literal(1)]) },
-  }, async ({ byte: b, rs }) => act('send_byte', () => void session.driver.send(rs === 1, b)));
+    inputSchema: { byte, rs },
+  }, async ({ byte: b, rs: level }) => act('send_byte', () => void session.driver.send(level === 1, b)));
 
   // Only the web page has controls to point at, so other MCP clients never see this tool.
   if (onGuide) {
@@ -139,6 +184,12 @@ Controls: ${Object.entries(CONTROLS).map(([id, name]) => `${id} = ${name}`).join
   server.registerResource('instructions', 'lcd://instructions', { description: 'The HD44780 instruction set', mimeType: 'application/json' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(INSTRUCTIONS.map((i) =>
       ({ name: i.name, pattern: i.bits(i.match).map((f) => f.label).join(' '), microseconds: i.micros }))) }] }));
+
+  // Apps such as Claude Desktop show these in their own menus.
+  for (const skill of SKILLS) {
+    server.registerPrompt(skill.id, { title: skill.title, description: `For ${skill.when}` },
+      () => ({ messages: [{ role: 'user', content: { type: 'text', text: `Use this on the LCD.\n${skillText(skill)}` } }] }));
+  }
 
   return server;
 }

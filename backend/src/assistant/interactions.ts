@@ -22,42 +22,40 @@ export interface StoredInteraction extends Interaction { id: number; createdAt: 
 export class Interactions {
   constructor(private readonly db: Database) {}
 
-  add(i: Interaction): void {
-    this.db.prepare(`INSERT INTO interactions (created_at, subject, role, conversation, prompt, reply, tools, outcome, reason, tokens, millis)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(Date.now(), i.subject, i.role, i.conversation, i.prompt, i.reply, JSON.stringify(i.tools), i.outcome, i.reason, i.tokens, i.millis);
+  async add(i: Interaction): Promise<void> {
+    await this.db.query(`INSERT INTO interactions (created_at, subject, role, conversation, prompt, reply, tools, outcome, reason, tokens, millis)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [Date.now(), i.subject, i.role, i.conversation, i.prompt, i.reply, JSON.stringify(i.tools), i.outcome, i.reason, i.tokens, i.millis]);
   }
 
   /** Earlier turns, read from here and not from the browser, so nobody can invent past replies. */
-  recent(subject: string, conversation: string, turns: number): { prompt: string; reply: string }[] {
-    return (this.db.prepare(`SELECT prompt, reply FROM interactions
-      WHERE conversation = ? AND subject = ? AND outcome = 'answered' ORDER BY id DESC LIMIT ?`)
-      .all(conversation, subject, turns) as { prompt: string; reply: string }[]).reverse();
+  async recent(subject: string, conversation: string, turns: number): Promise<{ prompt: string; reply: string }[]> {
+    return (await this.db.query<{ prompt: string; reply: string }>(`SELECT prompt, reply FROM interactions
+      WHERE conversation = $1 AND subject = $2 AND outcome = 'answered' ORDER BY id DESC LIMIT $3`, [conversation, subject, turns])).reverse();
   }
 
-  search({ before, outcome, text, limit = 50 }: { before?: number; outcome?: Outcome; text?: string; limit?: number }): StoredInteraction[] {
+  async search({ before, outcome, text, limit = 50 }: { before?: number; outcome?: Outcome; text?: string; limit?: number }): Promise<StoredInteraction[]> {
     const like = text ? `%${text.replace(/[\\%_]/g, '\\$&')}%` : null;
-    const rows = this.db.prepare(`
-      SELECT i.*, i.created_at AS createdAt, users.email FROM interactions i
-      LEFT JOIN users ON i.subject = 'user:' || users.id
-      WHERE i.id < ? AND (? IS NULL OR i.outcome = ?)
-        AND (? IS NULL OR i.prompt LIKE ? ESCAPE '\\' OR i.reply LIKE ? ESCAPE '\\' OR users.email LIKE ? ESCAPE '\\')
-      ORDER BY i.id DESC LIMIT ?
-    `).all(before ?? Number.MAX_SAFE_INTEGER, outcome ?? null, outcome ?? null, like, like, like, like, limit) as unknown as (StoredInteraction & { tools: unknown })[];
-    return rows.map(({ id, createdAt, email, subject, role, conversation, prompt, reply, tools, outcome: result, reason, tokens, millis }) =>
-      ({ id, createdAt, email, subject, role, conversation, prompt, reply, tools: JSON.parse(tools as unknown as string), outcome: result, reason, tokens, millis }));
+    const rows = await this.db.query<Omit<StoredInteraction, 'tools'> & { tools: string }>(`
+      SELECT i.id, i.created_at AS "createdAt", users.email, i.subject, i.role, i.conversation, i.prompt, i.reply, i.tools, i.outcome, i.reason, i.tokens, i.millis
+      FROM interactions i LEFT JOIN users ON i.subject = 'user:' || users.id
+      WHERE ($1::int IS NULL OR i.id < $1) AND ($2::text IS NULL OR i.outcome = $2)
+        AND ($3::text IS NULL OR i.prompt ILIKE $3 OR i.reply ILIKE $3 OR users.email ILIKE $3)
+      ORDER BY i.id DESC LIMIT $4
+    `, [before ?? null, outcome ?? null, like, limit]);
+    return rows.map((row) => ({ ...row, tools: JSON.parse(row.tools) as Interaction['tools'] }));
   }
 
-  summary(since: number) {
-    return this.db.prepare(`
+  async summary(since: number) {
+    return (await this.db.query<Record<'questions' | 'people' | 'blocked' | 'failed' | 'tokens', number>>(`
       SELECT COUNT(*) AS questions, COUNT(DISTINCT subject) AS people,
-        COALESCE(SUM(outcome LIKE 'blocked%'), 0) AS blocked, COALESCE(SUM(outcome = 'failed'), 0) AS failed,
+        COUNT(*) FILTER (WHERE outcome LIKE 'blocked%') AS blocked, COUNT(*) FILTER (WHERE outcome = 'failed') AS failed,
         COALESCE(SUM(tokens), 0) AS tokens
-      FROM interactions WHERE created_at >= ?
-    `).get(since) as Record<'questions' | 'people' | 'blocked' | 'failed' | 'tokens', number>;
+      FROM interactions WHERE created_at >= $1
+    `, [since]))[0]!;
   }
 
-  forgetBefore(time: number): void {
-    this.db.prepare('DELETE FROM interactions WHERE created_at < ?').run(time);
+  async forgetBefore(time: number): Promise<void> {
+    await this.db.query('DELETE FROM interactions WHERE created_at < $1', [time]);
   }
 }

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { transaction, type Database } from '../database.js';
+import type { Database } from '../database.js';
 import type { AccountRole } from './roles.js';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -23,57 +23,56 @@ export interface User {
   createdAt: number;
 }
 
-const COLUMNS = 'users.id, users.email, users.name, users.provider, users.role, users.created_at AS createdAt';
+const COLUMNS = 'users.id, users.email, users.name, users.provider, users.role, users.created_at AS "createdAt"';
 
 export class Users {
   constructor(private readonly db: Database, private readonly adminEmails: readonly string[]) {}
 
-  signIn(identity: Identity): User {
-    this.db.prepare(`
-      INSERT INTO users (provider, provider_id, email, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
+  async signIn(identity: Identity): Promise<User> {
+    const [user] = await this.db.query<User>(`
+      INSERT INTO users (provider, provider_id, email, name, role, created_at) VALUES ($1, $2, $3, $4, $5, $6)
       ON CONFLICT (provider, provider_id) DO UPDATE SET
         email = excluded.email, name = excluded.name,
-        role = CASE WHEN role_locked THEN role ELSE excluded.role END
-    `).run(identity.provider, identity.providerId, identity.email, identity.name, this.earnedRole(identity), Date.now());
-    return this.db.prepare(`SELECT ${COLUMNS} FROM users WHERE provider = ? AND provider_id = ?`)
-      .get(identity.provider, identity.providerId) as unknown as User;
+        role = CASE WHEN users.role_locked THEN users.role ELSE excluded.role END
+      RETURNING ${COLUMNS}
+    `, [identity.provider, identity.providerId, identity.email, identity.name, this.earnedRole(identity), Date.now()]);
+    return user!;
   }
 
-  list(): (User & { today: number })[] {
-    return this.db.prepare(`
+  list(): Promise<(User & { today: number })[]> {
+    return this.db.query(`
       SELECT ${COLUMNS}, COALESCE(usage.count, 0) AS today FROM users
-      LEFT JOIN usage ON usage.subject = 'user:' || users.id AND usage.day = ?
+      LEFT JOIN usage ON usage.subject = 'user:' || users.id AND usage.day = $1
       ORDER BY users.id DESC LIMIT 500
-    `).all(new Date().toISOString().slice(0, 10)) as unknown as (User & { today: number })[];
+    `, [new Date().toISOString().slice(0, 10)]);
   }
 
   /** A role set by hand sticks; later sign-ins do not recompute it. */
-  setRole(id: number, role: AccountRole): 'ok' | 'missing' | 'last-admin' {
-    return transaction(this.db, () => {
-      const user = this.db.prepare('SELECT role FROM users WHERE id = ?').get(id) as { role: string } | undefined;
-      if (!user) return 'missing';
-      const { admins } = this.db.prepare("SELECT COUNT(*) AS admins FROM users WHERE role = 'admin'").get() as { admins: number };
-      if (user.role === 'admin' && role !== 'admin' && admins === 1) return 'last-admin';
-      this.db.prepare('UPDATE users SET role = ?, role_locked = 1 WHERE id = ?').run(role, id);
-      return 'ok';
+  setRole(id: number, role: AccountRole): Promise<'ok' | 'missing' | 'last-admin'> {
+    return this.db.transaction(async (query) => {
+      // Holding the admins still means two of them cannot step each other down at once.
+      const admins = await query<{ id: number }>("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE");
+      if (role !== 'admin' && admins.length === 1 && admins[0]!.id === id) return 'last-admin';
+      const changed = await query('UPDATE users SET role = $1, role_locked = TRUE WHERE id = $2 RETURNING id', [role, id]);
+      return changed.length ? 'ok' : 'missing';
     });
   }
 
-  openSession(userId: number): { token: string; maxAge: number } {
+  async openSession(userId: number): Promise<{ token: string; maxAge: number }> {
     const token = randomBytes(32).toString('base64url');
-    this.db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-    this.db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(hash(token), userId, Date.now() + SESSION_MS);
+    await this.db.query('DELETE FROM sessions WHERE expires_at < $1', [Date.now()]);
+    await this.db.query('INSERT INTO sessions VALUES ($1, $2, $3)', [hash(token), userId, Date.now() + SESSION_MS]);
     return { token, maxAge: SESSION_MS };
   }
 
-  bySession(token: string): User | undefined {
-    return this.db.prepare(`
-      SELECT ${COLUMNS} FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = ? AND expires_at > ?
-    `).get(hash(token), Date.now()) as unknown as User | undefined;
+  async bySession(token: string): Promise<User | undefined> {
+    return (await this.db.query<User>(`
+      SELECT ${COLUMNS} FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = $1 AND expires_at > $2
+    `, [hash(token), Date.now()]))[0];
   }
 
-  closeSession(token: string): void {
-    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash(token));
+  async closeSession(token: string): Promise<void> {
+    await this.db.query('DELETE FROM sessions WHERE token_hash = $1', [hash(token)]);
   }
 
   private earnedRole({ email, emailVerified }: Identity): AccountRole {

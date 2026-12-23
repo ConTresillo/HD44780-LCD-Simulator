@@ -1,8 +1,9 @@
-import { createContext, use, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { guideFromPlan, LESSONS, models, type Guide as GuideScript, type GuidePlan } from '@lcd/core';
 import { api, type Me, type Quota } from '../api';
 import { setUi } from './ui';
-import { Simulator } from './simulator';
+import { bring, holdLayout, releaseLayout } from './layout';
+import { Simulator, type SimulatorState } from './simulator';
 
 const MODEL_KEY = 'lcd-lab-model';
 const savedModel = () => { try { return localStorage.getItem(MODEL_KEY) ?? ''; } catch { return ''; } };
@@ -13,7 +14,16 @@ export function chooseModel(id: string): void {
   try { localStorage.setItem(MODEL_KEY, id); } catch { /* fine without it */ }
 }
 
-export const useSimulator = () => ({ sim: simulator, ...useSyncExternalStore(simulator.subscribe, simulator.getState) });
+/** The simulator, and the parts of its state you name. Only a change to those redraws the caller. */
+export function useSimulator<K extends keyof SimulatorState = never>(...keys: K[]): { sim: Simulator } & Pick<SimulatorState, K> {
+  const last = useRef<Pick<SimulatorState, K> | null>(null);
+  const read = () => {
+    const state = simulator.getState();
+    if (!last.current || keys.some((k) => last.current![k] !== state[k])) last.current = Object.fromEntries(keys.map((k) => [k, state[k]])) as Pick<SimulatorState, K>;
+    return last.current;
+  };
+  return { sim: simulator, ...useSyncExternalStore(simulator.subscribe, read) };
+}
 
 // ---- Who is here, and their quota ----
 
@@ -61,14 +71,17 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<{ lesson: GuideScript; index: number; since: number } | null>(null);
   const [passed, setPassed] = useState(false);
   const [completed, setCompleted] = useState(loadDone);
-  const state = useSyncExternalStore(simulator.subscribe, simulator.getState);
+  const { view, history } = useSimulator('view', 'history');
+
+  // A guide may open or move panels. They go back where they were afterwards.
+  useEffect(() => { if (!active) releaseLayout(); }, [active]);
 
   useEffect(() => {
     if (!active || passed) return;
-    const latest = state.history[0];
+    const latest = history[0];
     // Only what happened after this step appeared counts.
-    if (active.lesson.steps[active.index]!.done?.(state.view, latest && latest.id > active.since ? latest : undefined)) setPassed(true);
-  }, [state, active, passed]);
+    if (active.lesson.steps[active.index]!.done?.(view, latest && latest.id > active.since ? latest : undefined)) setPassed(true);
+  }, [view, history, active, passed]);
 
   const value = useMemo<Guide>(() => {
     const at = (lesson: GuideScript, index: number) => { setActive({ lesson, index, since: simulator.getState().history[0]?.id ?? 0 }); setPassed(false); };
@@ -77,6 +90,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       start(what) {
         // Show the explanations beside the pins, and give the pins their full room.
         setUi({ left: 'decode', logsOpen: false, slot: null, chat: false });
+        holdLayout();
+        bring('pins', 'explain');
         if (typeof what !== 'string') return at(guideFromPlan(what), 0);
         const lesson = LESSONS.find((l) => l.id === what);
         if (!lesson) return;

@@ -6,8 +6,8 @@ export function Hinted({ byte, rs = false, onClick, ...rest }: { byte: number; r
   const { sim } = useSimulator();
   return (
     <button {...rest}
-      onPointerEnter={(e) => { if (e.pointerType === 'mouse') sim.hint(byte, rs); }}
-      onPointerLeave={() => sim.hint(null)}
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') sim.hintSoon(byte, rs); }}
+      onPointerLeave={() => sim.hintSoon(null)}
       onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) sim.hint(byte, rs); }}
       onBlur={() => sim.hint(null)}
       onClick={(e) => { sim.hint(null); onClick?.(e); }} />

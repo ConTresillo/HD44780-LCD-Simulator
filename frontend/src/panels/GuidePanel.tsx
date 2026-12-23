@@ -1,4 +1,5 @@
 import { LESSONS } from '@lcd/core';
+import { Panel } from '../components/Panel';
 import { useGuide, useSimulator } from '../state/app-state';
 
 const PINS: [string, string][] = [
@@ -10,32 +11,36 @@ const PINS: [string, string][] = [
   ['A, K', 'The backlight. Often needs a resistor.'],
 ];
 
-export function GuidePanel() {
-  const { model } = useSimulator();
+export function GuidesPanel() {
   const { guide, completed, start } = useGuide();
   return (
-    <div className="guide">
-      <section className="card">
-      <h2 className="label">Step-by-step guides</h2>
+    <Panel id="guides">
+      <div className="guide">
       <p>Each one points at what to press and waits for you to press it.</p>
       <ol className="lessons">
         {LESSONS.map((l) => (
           <li key={l.id}>
             <button aria-current={guide?.id === l.id} data-done={completed.includes(l.id) || undefined} onClick={() => start(l.id)}>
-              <b>{l.title}</b><span>{l.about}, about {l.minutes} min{completed.includes(l.id) && '. Done'}</span>
+              <b>{l.title}</b><span>{l.about} · {l.minutes}&nbsp;min{completed.includes(l.id) && ' · Done'}</span>
             </button>
           </li>
         ))}
       </ol>
-      </section>
-      <section className="card">
-      <h2 className="label">This display: {model.name}</h2>
+      </div>
+    </Panel>
+  );
+}
+
+export function ReferencePanel() {
+  const { model } = useSimulator('model');
+  return (
+    <Panel id="reference">
+      <div className="guide">
+      <h3 className="label">This display: {model.name}</h3>
       <p>{model.note}</p>
-      </section>
-      <section className="card">
-      <h2 className="label">What each pin does</h2>
+      <h3 className="label">What each pin does</h3>
       <dl className="pin-guide">{PINS.map(([name, text]) => <div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}</dl>
-      </section>
-    </div>
+      </div>
+    </Panel>
   );
 }

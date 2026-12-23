@@ -7,3 +7,4 @@ export { INSTRUCTIONS, findInstruction, type Instruction } from './hd44780/instr
 export * from './commands.js';
 export * from './guide.js';
 export * from './lessons.js';
+export * from './demos.js';
