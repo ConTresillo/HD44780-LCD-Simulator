@@ -50,7 +50,9 @@ export function authRoutes(providers: SignInProvider[], users: Users, identify: 
 
   if (devLogin) {
     router.post('/dev', async (req, res) => {
-      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return void res.sendStatus(404);
+      // The name matters too: another site can point its own name at this computer.
+      const here = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') && ['localhost', '127.0.0.1', '[::1]'].includes(req.hostname);
+      if (!here) return void res.sendStatus(404);
       const { email, verified } = z.object({ email: z.email(), verified: z.boolean() }).parse(req.body);
       await identify.signIn(res, (await users.signIn({ provider: 'dev', providerId: email, email, emailVerified: verified, name: email.split('@')[0]! })).id);
       res.json({ ok: true });

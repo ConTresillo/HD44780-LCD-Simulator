@@ -37,8 +37,8 @@ export function assistantRoutes(assistant: Assistant, quota: Quota, identify: Id
     const body = Body.parse(req.body);
     const spend = await quota.spend(who, identify.network(req));
     if (!spend.ok) return void res.status(429).json({ error: FULL[spend.reason], quota: await quota.status(who) });
-    const answer = await assistant.ask({ who, ...body });
-    if (answer.outcome === 'failed') await spend.refund();
+    const { refund, ...answer } = await assistant.ask({ who, ...body });
+    if (refund) await spend.refund();
     res.json({ ...answer, quota: await quota.status(who) });
   });
   return router;

@@ -28,8 +28,11 @@ export class NeonEmailCodes implements EmailCodes {
     const body: unknown = await response.json().catch(() => null);
     if (response.ok) {
       const { user } = Reply.parse(body);
-      // Only the owner of the address could have read the code.
-      return { provider: 'email', providerId: user.id, email: user.email, emailVerified: true, name: user.name || user.email.split('@')[0]! };
+      // The code proves who reads this one address, and nothing else. An answer about any other
+      // address is refused, and the account hangs on the address and not on Neon's id for it,
+      // so a mistake or a hole in the sign-in service cannot open somebody else's account.
+      if (user.email.toLowerCase() !== email) throw new Error('Neon Auth answered for a different address');
+      return { provider: 'email', providerId: email, email, emailVerified: true, name: user.name || email.split('@')[0]! };
     }
     const reason = z.object({ code: z.string() }).safeParse(body).data?.code ?? '';
     if (REFUSED.has(reason)) return null;

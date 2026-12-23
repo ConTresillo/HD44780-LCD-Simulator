@@ -46,7 +46,6 @@ describe('AI provider', () => {
   it.each([
     ['in the reply', { error: { code: 429, message: 'Rate limited' } }],
     ['in the choice', { choices: [{ error: { code: 502, message: 'Provider down' }, message: { content: '' } }] }],
-    ['as an empty answer', says({ content: '' })],
   ])('does not charge for an error sent %s with status 200', async (_, reply) => {
     const { site } = await provider([reply]);
     const { body } = await site.browser().ask('hello');

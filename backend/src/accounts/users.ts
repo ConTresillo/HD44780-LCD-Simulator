@@ -66,9 +66,12 @@ export class Users {
   }
 
   async bySession(token: string): Promise<User | undefined> {
-    return (await this.db.query<User>(`
-      SELECT ${COLUMNS} FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = $1 AND expires_at > $2
+    const user = (await this.db.query<User & { locked: boolean }>(`
+      SELECT ${COLUMNS}, users.role_locked AS locked FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = $1 AND expires_at > $2
     `, [hash(token), Date.now()]))[0];
+    // Taking an address off the list ends its admin rights now, not at the next sign-in.
+    if (user?.role === 'admin' && !user.locked && !this.isListed(user.email)) user.role = 'verified';
+    return user;
   }
 
   async closeSession(token: string): Promise<void> {
@@ -77,6 +80,10 @@ export class Users {
 
   private earnedRole({ email, emailVerified }: Identity): AccountRole {
     if (!emailVerified) return 'member';
-    return this.adminEmails.includes(email.toLowerCase()) ? 'admin' : 'verified';
+    return this.isListed(email) ? 'admin' : 'verified';
+  }
+
+  private isListed(email: string): boolean {
+    return this.adminEmails.includes(email.toLowerCase());
   }
 }

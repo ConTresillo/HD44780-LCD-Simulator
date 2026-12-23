@@ -49,6 +49,7 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
     res.set({
       'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin',
+      ...(config.secureCookies ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
     });
     next();
   });
@@ -59,12 +60,14 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
     if (!origin || origin === config.publicUrl) return next();
     res.status(403).json({ error: 'Origin not allowed.' });
   };
-  app.use('/mcp', mcpOrigin, perMinute(120, (req) => identify.network(req)), express.json({ limit: '64kb' }), mcpRouter());
+  app.use('/mcp', mcpOrigin, perMinute(120, (req) => identify.network(req)), express.json({ limit: '64kb' }), mcpRouter((req) => identify.network(req)));
 
   const api = express.Router();
+  api.get('/health', (_req, res) => { res.json({ ok: true }); });
+  // Every call below reads the database. A whole classroom behind one address fits in this.
+  api.use(perMinute(600, (req) => identify.network(req)));
   api.use(sameOrigin(config.publicUrl), express.json({ limit: '32kb' }), identify.middleware);
   api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-  api.get('/health', (_req, res) => { res.json({ ok: true }); });
   api.get('/me', async (_req, res) => {
     const { who } = res.locals;
     res.json({

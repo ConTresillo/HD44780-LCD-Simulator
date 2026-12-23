@@ -46,6 +46,8 @@ export interface Answer {
   outcome: Interaction['outcome'];
   reply: string;
   steps: Step[];
+  /** Whether to give the question back. Not once the model did paid work, or failing on purpose would be free. */
+  refund?: boolean;
   /** Set when the assistant wants the page to lead the learner through something. */
   guide?: PageGuide;
 }
@@ -124,7 +126,10 @@ export class Assistant {
       return finish('answered', reply, '', session.steps.filter((s) => s.writes.length > 0 || s.model), guide);
     } catch (error) {
       console.error('[assistant]', (error as Error).message);
-      return finish('failed', 'I could not reach the AI model. This one did not count towards your daily questions.', (error as Error).message.slice(0, 300));
+      const refund = tokens === 0 && (error as Error).name !== 'TimeoutError';
+      const reply = refund ? 'I could not reach the AI model. This one did not count towards your daily questions.'
+        : 'The AI model did not finish its answer. Try asking in a shorter or different way.';
+      return { ...await finish('failed', reply, (error as Error).message.slice(0, 300)), refund };
     } finally {
       await client.close();
       await server.close();
