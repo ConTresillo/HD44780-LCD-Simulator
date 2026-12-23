@@ -421,7 +421,7 @@ meter::-moz-meter-bar { background: var(--accent); }
 .choice { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 
 /* ---- Admin ---- */
-.admin { max-width: 1000px; margin: auto; padding: 20px 14px 48px; display: grid; gap: 28px; }
+.admin { max-width: 1000px; margin: auto; padding: 20px 14px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
 .admin section { display: grid; gap: 12px; min-width: 0; }
 .admin-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: baseline; }
 .summary, .questions, .people { width: 100%; background: var(--surface); border-radius: 18px; box-shadow: var(--card-shadow); }
@@ -433,6 +433,12 @@ meter::-moz-meter-bar { background: var(--accent); }
 .summary tbody td { font-family: var(--mono); font-size: 1.0625rem; }
 .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 200px); gap: 10px; }
 .admin select { width: auto; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--control); border-radius: 11px; background: var(--well); }
+.model-test { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.model-test .primary { min-width: 92px; }
+.model-result { display: grid; gap: 8px; padding: 14px 16px; background: var(--surface); border-radius: 18px; box-shadow: var(--card-shadow); overflow-wrap: anywhere; }
+.model-result strong { font-weight: 500; color: #f7b267; }
+.model-result[data-works='true'] strong { color: var(--accent); }
+.model-result pre { justify-self: start; margin: 0; padding: 10px 14px; border-radius: 11px; background: var(--well); font: 1.0625rem/1.4 var(--mono); }
 .questions:empty, .people:empty { display: none; }
 .questions > li + li, .people > li + li { border-top: 1px solid var(--border); }
 .questions details { padding: 0 16px; }
@@ -455,6 +461,11 @@ meter::-moz-meter-bar { background: var(--accent); }
   .fab { display: none; }
 }
 @media (max-width: 479px) {
+  .summary :is(th, td) { padding-inline: 3px; }
+  .summary :is(th, td):first-child { padding-left: 12px; }
+  .summary :is(th, td):last-child { padding-right: 12px; }
+  .summary thead th { font-size: 0.75rem; }
+  .summary tbody td { font-size: 0.9375rem; }
   .log li button { grid-template-columns: auto 1fr; }
   .log li button span { grid-column: 1 / -1; }
 }

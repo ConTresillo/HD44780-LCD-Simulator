@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Interaction, type Outcome, type Person, type Role, type Totals } from '../api';
 import { useSession } from '../state/app-state';
+import { ModelTest } from './ModelTest';
 
 const OUTCOMES: Record<Outcome, string> = { answered: 'Answered', 'blocked-input': 'Question blocked', 'blocked-output': 'Reply held back', failed: 'Failed' };
 const ROLES: [Role, string][] = [['member', 'Signed in'], ['verified', 'Verified'], ['admin', 'Admin'], ['blocked', 'Blocked']];
@@ -14,6 +15,7 @@ export default function AdminPage() {
     <div className="admin">
       <header className="admin-head"><h1 className="neon-title">Assistant activity</h1><a href="/">Back to the simulator</a></header>
       <Summary />
+      <ModelTest />
       <Questions />
       <People />
     </div>
@@ -28,6 +30,9 @@ function useLoad<T>(load: () => Promise<T>): { data: T | null; error: string; re
   return { data, error, reload };
 }
 
+/** 9,999 in full, 12.3K and 1.2M above that, so the table fits a phone. */
+const short = (n: number) => n.toLocaleString(undefined, n < 10_000 ? {} : { notation: 'compact', maximumFractionDigits: 1 });
+
 function Summary() {
   const { data, error } = useLoad(api.admin.summary);
   if (error) return <p className="error" role="alert">{error}</p>;
@@ -37,7 +42,7 @@ function Summary() {
       <thead><tr><td />{names.map(([k, n]) => <th key={k} scope="col">{n}</th>)}</tr></thead>
       <tbody>
         {(['today', 'week'] as const).map((span) => (
-          <tr key={span}><th scope="row">{span === 'today' ? 'Today (UTC)' : 'Last 7 days'}</th>{names.map(([k]) => <td key={k}>{data?.[span][k].toLocaleString() ?? '–'}</td>)}</tr>
+          <tr key={span}><th scope="row">{span === 'today' ? 'Today (UTC)' : 'Last 7 days'}</th>{names.map(([k]) => <td key={k}>{data ? short(data[span][k]) : '–'}</td>)}</tr>
         ))}
       </tbody>
     </table>

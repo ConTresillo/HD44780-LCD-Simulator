@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { start } from './helpers.js';
 
 const closers: (() => unknown)[] = [];
-afterEach(async () => { for (const close of closers.splice(0)) await close(); });
+afterEach(async () => { for (const close of closers.splice(0)) await close(); vi.restoreAllMocks(); });
 
 /** Plays a provider: gives the scripted replies in turn and keeps what it was sent. */
 async function provider(replies: object[]) {
@@ -50,6 +50,29 @@ describe('AI provider', () => {
     const { site } = await provider([reply]);
     const { body } = await site.browser().ask('hello');
     expect(body).toMatchObject({ outcome: 'failed', quota: { used: 0 } });
+  });
+  it('lets an admin, and nobody else, test a model by name', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const steps = JSON.stringify({ steps: [{ do: 'start' }, { do: 'print', text: 'HELLO', row: 1, col: 0 }] });
+    const { got, site } = await provider([
+      says({ content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'run_steps', arguments: steps } }] }),
+      says({ content: 'HELLO is on line 2.' }),
+      says({ content: 'I wrote HELLO.' }),
+      { error: { code: 429, message: 'Rate limit exceeded: free-models-per-day' } },
+    ]);
+    const [guest, user, boss] = [site.browser(), site.browser(), site.browser()];
+    await user.signIn('u@example.com');
+    await boss.signIn('boss@example.com');
+    const check = (who: typeof boss, model: string) => who.request('POST', '/api/admin/ai/check', { model });
+    expect([(await check(guest, 'a/b')).status, (await check(user, 'a/b')).status, got.length]).toEqual([401, 403, 0]);
+    expect((await boss.get('/api/admin/ai')).body).toEqual({ model: 'some/model', enabled: true });
+    expect((await check(boss, 'other/model:free')).body).toMatchObject({ works: true, screen: [' '.repeat(16), 'HELLO'.padEnd(16)], tools: ['run_steps'], tokens: 10 });
+    expect(got[0]!.body.model).toBe('other/model:free');
+    expect((await check(boss, 'all/talk')).body).toMatchObject({ works: false, verdict: expect.stringMatching(/not on line 2/) });
+    expect((await check(boss, 'busy/one')).body).toMatchObject({ works: false, verdict: expect.stringMatching(/Too many requests/), detail: expect.stringMatching(/per-day/) });
+    expect((await check(boss, 'http://evil.example/?x')).status).toBe(400);
+    expect((await boss.get('/api/me')).body.quota.used).toBe(0);
+    expect((await boss.get('/api/admin/interactions')).body).toEqual([]);
   });
   it('uses OpenRouter unless told otherwise', () => {
     expect(loadConfig({}).llm.enabled).toBe(false);

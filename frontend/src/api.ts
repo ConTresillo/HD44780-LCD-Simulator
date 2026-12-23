@@ -17,6 +17,8 @@ export interface Interaction {
 export type Totals = Record<'questions' | 'people' | 'blocked' | 'failed' | 'tokens', number>;
 export interface Person { id: number; email: string; name: string; provider: string; role: Role; createdAt: number; today: number }
 
+export interface ModelCheck { works: boolean; verdict: string; detail: string; reply: string; screen: string[]; tools: string[]; tokens: number; millis: number }
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: { quota?: Quota } = {}) { super(message); }
 }
@@ -46,6 +48,8 @@ export const api = {
   admin: {
     summary: () => request<{ today: Totals; week: Totals }>('GET', '/admin/summary'),
     interactions: (query: Record<string, string>) => request<Interaction[]>('GET', `/admin/interactions?${new URLSearchParams(query)}`),
+    ai: () => request<{ model: string; enabled: boolean }>('GET', '/admin/ai'),
+    checkAi: (model: string) => request<ModelCheck>('POST', '/admin/ai/check', { model }),
     users: () => request<Person[]>('GET', '/admin/users'),
     setRole: (id: number, role: Role) => request('PATCH', `/admin/users/${id}`, { role }),
   },

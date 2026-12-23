@@ -78,7 +78,7 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
   });
   api.use('/auth', authRoutes(providers, users, identify, { devLogin: config.devLogin, codes }));
   api.use('/assistant', assistantRoutes(assistant, quota, identify));
-  api.use('/admin', adminRoutes(users, interactions));
+  api.use('/admin', adminRoutes(users, interactions, config.llm));
   api.use((_req, res) => { res.status(404).json({ error: 'Not found.' }); });
   app.use('/api', api);
 
