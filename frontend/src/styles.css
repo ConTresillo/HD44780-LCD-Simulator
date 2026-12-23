@@ -406,11 +406,6 @@ meter::-moz-meter-bar { background: var(--accent); }
 .theme-list button { display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 8px 14px 8px 10px; border: 1px solid; border-radius: 14px; text-align: left; font-weight: 500; }
 .swatch { width: 58px; height: 38px; display: grid; place-items: center; border: 2px solid; border-radius: 8px; font-family: var(--mono); }
 .active-mark { margin-left: auto; font-size: 0.875rem; }
-.limits { width: 100%; border-collapse: collapse; }
-.limits caption { text-align: left; color: var(--secondary); font-weight: 600; padding-bottom: 6px; }
-.limits :is(th, td) { padding: 8px 0; border-top: 1px solid var(--border); text-align: left; font-weight: 400; }
-.limits td { text-align: right; font-family: var(--mono); }
-.limits [aria-current='true'] { color: var(--accent); }
 .dev-sign-in { border-top: 1px solid var(--border); padding-top: 14px; }
 .field { display: grid; gap: 6px; color: var(--secondary); font-size: 0.9375rem; }
 .field input { font-size: 1rem; color: var(--text); }

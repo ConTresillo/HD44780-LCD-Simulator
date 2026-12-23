@@ -4,7 +4,7 @@ export interface Quota { limit: number; used: number; remaining: number; resetsA
 export type Role = 'guest' | 'member' | 'verified' | 'admin' | 'blocked';
 export interface Me {
   role: Role; name: string | null; email: string | null; signedIn: boolean; isAdmin: boolean;
-  quota: Quota; roleLimits: Record<Role, number>; maxMessage: number; practiceMode: boolean; retentionDays: number;
+  quota: Quota; maxMessage: number; practiceMode: boolean; retentionDays: number;
   providers: { id: string; label: string }[]; emailCodes: boolean; devLogin: boolean;
 }
 export interface Step { tool: string; model?: string; writes: Write[] }

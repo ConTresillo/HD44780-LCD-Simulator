@@ -72,7 +72,7 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
     const { who } = res.locals;
     res.json({
       role: who.role, name: who.name, email: who.email, signedIn: who.userId !== null, isAdmin: can(who.role, 'admin:read'),
-      quota: await quota.status(who), roleLimits: config.quota.roles, maxMessage: MAX_MESSAGE, practiceMode: assistant.practice,
+      quota: await quota.status(who), maxMessage: MAX_MESSAGE, practiceMode: assistant.practice,
       retentionDays: config.retentionDays, providers: providers.map(({ id, label }) => ({ id, label })), emailCodes: codes !== null, devLogin: config.devLogin,
     });
   });

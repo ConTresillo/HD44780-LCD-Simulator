@@ -33,16 +33,6 @@ export function AccountDialog({ open, onClose }: { open: boolean; onClose(): voi
             </div>
           )}
           <QuotaMeter />
-          <table className="limits">
-            <caption>Questions per day</caption>
-            <tbody>
-              {(['guest', 'member', 'verified'] as const).map((role) => (
-                <tr key={role} aria-current={me.role === role}>
-                  <th scope="row">{{ guest: 'Guest', member: 'Signed in', verified: 'Verified email' }[role]}</th><td>{me.roleLimits[role]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </>
       )}
     </Dialog>
