@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenAiCompatibleModel } from '../src/assistant/model.js';
-import { loadConfig } from '../src/config.js';
+import { ModelChoice } from '../src/assistant/model-choice.js';
+import { loadConfig, withModels } from '../src/config.js';
 import { start } from './helpers.js';
 
 const closers: (() => unknown)[] = [];
@@ -109,7 +110,7 @@ describe('AI provider', () => {
     await boss.signIn('boss@example.com');
     const check = (who: typeof boss, model: string) => who.request('POST', '/api/admin/ai/check', { model });
     expect([(await check(guest, 'a/b')).status, (await check(user, 'a/b')).status, got.length]).toEqual([401, 403, 0]);
-    expect((await boss.get('/api/admin/ai')).body).toEqual({ model: 'some/model', enabled: true });
+    expect((await boss.get('/api/admin/ai')).body).toEqual({ model: 'some/model', usual: 'some/model', enabled: true });
     expect((await check(boss, 'other/model:free')).body).toMatchObject({ works: true, screen: [' '.repeat(16), 'HELLO'.padEnd(16)], tools: ['run_steps'], tokens: 10 });
     expect(got[0]!.body.model).toBe('other/model:free');
     expect((await check(boss, 'all/talk')).body).toMatchObject({ works: false, verdict: expect.stringMatching(/not on line 2/) });
@@ -117,6 +118,29 @@ describe('AI provider', () => {
     expect((await check(boss, 'http://evil.example/?x')).status).toBe(400);
     expect((await boss.get('/api/me')).body.quota.used).toBe(0);
     expect((await boss.get('/api/admin/interactions')).body).toEqual([]);
+  });
+  it('lets an admin, and nobody else, change the model for everyone, and remembers it', async () => {
+    const { got, site } = await provider([says({ content: 'Hi.' })]);
+    const [guest, user, boss] = [site.browser(), site.browser(), site.browser()];
+    await user.signIn('u@example.com');
+    await boss.signIn('boss@example.com');
+    const pick = (who: typeof boss, model: string) => who.request('PUT', '/api/admin/ai', { model });
+    expect([(await pick(guest, 'a/b')).status, (await pick(user, 'a/b')).status, (await pick(boss, 'a b')).status, (await pick(boss, 'a/b,c/d')).status]).toEqual([401, 403, 400, 400]);
+    expect((await pick(boss, 'new/one')).body).toEqual({ model: 'new/one', usual: 'some/model', enabled: true });
+    await guest.ask('hi');
+    expect(got.at(-1)!.body.model).toBe('new/one');
+    // A restarted server reads the pick from the database.
+    const restarted = await ModelChoice.load(site.db, loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'some/model' }).llm);
+    expect([restarted.model, restarted.usual]).toEqual(['new/one', 'some/model']);
+    await pick(boss, 'some/model');
+    await guest.ask('hi');
+    expect(got.at(-1)!.body.model).toBe('some/model');
+    expect(await site.db.query("SELECT 1 FROM meta WHERE key = 'llm_model'")).toEqual([]);
+  });
+  it('gives stand-ins to a free pick only', () => {
+    const { llm } = loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b:free' });
+    expect(withModels(llm, ['c/paid']).fallbacks).toEqual([]);
+    expect(withModels(llm, ['openrouter/x:free']).fallbacks).toContain('openrouter/free');
   });
   it('uses OpenRouter unless told otherwise', () => {
     expect(loadConfig({}).llm.enabled).toBe(false);

@@ -435,7 +435,9 @@ meter::-moz-meter-bar { background: var(--accent); }
 .summary tbody td { font-family: var(--mono); font-size: 1.0625rem; }
 .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 200px); gap: 10px; }
 .admin select { width: auto; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--control); border-radius: 11px; background: var(--well); }
-.model-test { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.model-test { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
+.model-name { font-weight: 500; color: var(--accent); overflow-wrap: anywhere; }
+@media (max-width: 599px) { .model-test { grid-template-columns: 1fr 1fr; } .model-test input { grid-column: 1 / -1; } }
 .model-test .primary { min-width: 92px; }
 .model-result { display: grid; gap: 8px; padding: 14px 16px; background: var(--surface); border-radius: 18px; box-shadow: var(--card-shadow); overflow-wrap: anywhere; }
 .model-result strong { font-weight: 500; color: #f7b267; }

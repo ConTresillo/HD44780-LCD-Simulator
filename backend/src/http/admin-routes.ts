@@ -4,6 +4,7 @@ import { ACCOUNT_ROLES } from '../accounts/roles.js';
 import type { Users } from '../accounts/users.js';
 import { checkModel } from '../assistant/check.js';
 import { OUTCOMES, type Interactions } from '../assistant/interactions.js';
+import type { ModelChoice } from '../assistant/model-choice.js';
 import type { Config } from '../config.js';
 import { allow, perMinute } from './context.js';
 
@@ -17,7 +18,7 @@ const Search = z.object({
 /** Only the name can be chosen. Where the request goes, with our key in it, cannot. */
 const ModelName = z.object({ model: z.string().trim().regex(/^[\w.~:/@-]{1,100}$/, 'That does not look like a model name.') });
 
-export function adminRoutes(users: Users, interactions: Interactions, llm: Config['llm']): Router {
+export function adminRoutes(users: Users, interactions: Interactions, llm: Config['llm'], choice: ModelChoice | null): Router {
   const router = Router();
   router.use(allow('admin:read'));
 
@@ -27,9 +28,16 @@ export function adminRoutes(users: Users, interactions: Interactions, llm: Confi
   router.get('/interactions', async (req, res) => { res.json(await interactions.search(Search.parse(req.query))); });
   router.get('/users', async (_req, res) => { res.json(await users.list()); });
 
-  router.get('/ai', (_req, res) => { res.json({ model: llm.model, enabled: llm.enabled }); });
+  const NO_AI = { error: 'No AI is set up. Set LLM_API_KEY first.' };
+  const inUse = () => ({ enabled: choice !== null, model: choice?.model ?? '', usual: choice?.usual ?? '' });
+  router.get('/ai', (_req, res) => { res.json(inUse()); });
+  router.put('/ai', async (req, res) => {
+    if (!choice) return void res.status(409).json(NO_AI);
+    await choice.pick(ModelName.parse(req.body).model);
+    res.json(inUse());
+  });
   router.post('/ai/check', perMinute(6, (_req, res) => res.locals.who.subject), async (req, res) => {
-    if (!llm.enabled) return void res.status(409).json({ error: 'No AI is set up. Set LLM_API_KEY first.' });
+    if (!choice) return void res.status(409).json(NO_AI);
     res.json(await checkModel({ ...llm, ...ModelName.parse(req.body) }));
   });
 

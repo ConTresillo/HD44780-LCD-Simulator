@@ -22,6 +22,8 @@ export interface Interaction {
 export type Totals = Record<'questions' | 'people' | 'blocked' | 'failed' | 'tokens', number>;
 export interface Person { id: number; email: string; name: string; provider: string; role: Role; createdAt: number; today: number }
 
+/** `usual` is the model named in the server's settings, used until an admin picks another. */
+export interface AiInUse { enabled: boolean; model: string; usual: string }
 export interface ModelCheck { works: boolean; verdict: string; detail: string; reply: string; screen: string[]; tools: string[]; tokens: number; millis: number }
 
 export class ApiError extends Error {
@@ -77,7 +79,8 @@ export const api = {
   admin: {
     summary: () => request<{ today: Totals; week: Totals }>('GET', '/admin/summary'),
     interactions: (query: Record<string, string>) => request<Interaction[]>('GET', `/admin/interactions?${new URLSearchParams(query)}`),
-    ai: () => request<{ model: string; enabled: boolean }>('GET', '/admin/ai'),
+    ai: () => request<AiInUse>('GET', '/admin/ai'),
+    useAi: (model: string) => request<AiInUse>('PUT', '/admin/ai', { model }),
     checkAi: (model: string) => request<ModelCheck>('POST', '/admin/ai/check', { model }),
     users: () => request<Person[]>('GET', '/admin/users'),
     setRole: (id: number, role: Role) => request('PATCH', `/admin/users/${id}`, { role }),

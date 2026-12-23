@@ -50,6 +50,12 @@ const OPENROUTER = {
 
 export type Config = ReturnType<typeof loadConfig>;
 
+/** Puts these models in charge: the first answers, the others stand in. A free one on OpenRouter gets free stand-ins as well. */
+export function withModels<T extends { baseUrl: string }>(llm: T, [model = OPENROUTER.model, ...others]: string[]) {
+  const free = llm.baseUrl === OPENROUTER.baseUrl && model.endsWith(':free') ? OPENROUTER.free.filter((m) => m !== model) : [];
+  return { ...llm, model, fallbacks: [...others, ...free] };
+}
+
 export function loadConfig(source: Record<string, string | undefined> = process.env) {
   // An empty line in .env means "not set", so the default applies.
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ''));
@@ -59,8 +65,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   if (production && !env.DATABASE_URL) throw new Error('Set DATABASE_URL to a Postgres address (Neon gives you one).');
   if (env.LLM_BASE_URL && !env.LLM_MODEL) throw new Error('Set LLM_MODEL too: LLM_BASE_URL points at a provider with its own model names.');
   const llmUrl = (env.LLM_BASE_URL || OPENROUTER.baseUrl).replace(/\/$/, '');
-  const [llmModel = OPENROUTER.model, ...llmSpares] = env.LLM_MODEL.split(',').map((m) => m.trim()).filter(Boolean);
-  if (llmUrl === OPENROUTER.baseUrl && llmModel.endsWith(':free')) llmSpares.push(...OPENROUTER.free.filter((m) => m !== llmModel));
   const publicUrl = new URL(env.PUBLIC_URL ?? (env.RENDER_EXTERNAL_URL || 'http://localhost:5173'));
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(publicUrl.hostname);
   return {
@@ -73,14 +77,12 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     trustProxy: env.TRUST_PROXY,
     /** The header in which the host passes on the visitor's address, if it has one. */
     clientIpHeader: env.CLIENT_IP_HEADER || (onRender ? 'cf-connecting-ip' : ''),
-    llm: {
+    llm: withModels({
       apiKey: env.LLM_API_KEY,
       baseUrl: llmUrl,
-      model: llmModel,
-      fallbacks: llmSpares,
       /** A provider on your own computer, such as Ollama, needs no key. */
       enabled: env.LLM_API_KEY !== '' || env.LLM_BASE_URL !== '',
-    },
+    }, env.LLM_MODEL.split(',').map((m) => m.trim()).filter(Boolean)),
     jev: { apiKey: env.TYPESAFE_API_KEY, model: env.JEV_MODEL, required: env.JEV_REQUIRED },
     quota: {
       roles: { guest: env.QUOTA_GUEST, member: env.QUOTA_MEMBER, verified: env.QUOTA_VERIFIED, admin: env.QUOTA_ADMIN, blocked: 0 },

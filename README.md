@@ -36,7 +36,7 @@ to `backend/.env` and fill in what you want.
 
 After setting the key, `npm run check-ai` asks the model to write on an LCD and says whether
 it worked. Add a name to try another model: `npm run check-ai google/gemma-4-31b-it:free`.
-Admins can do the same on a running site, under **Test the AI** on `/admin`.
+Admins can do the same on a running site, under **AI model** on `/admin`, and switch the site to another model there. That choice is kept in the database and wins over `LLM_MODEL`.
 
 Other commands: `npm test`, `npm run typecheck`, `npm run build`, `npm start`
 (serves the built site and API together), `npm run cli` (an LCD in the terminal).

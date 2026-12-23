@@ -9,7 +9,8 @@ import { can } from '../accounts/roles.js';
 import { Users } from '../accounts/users.js';
 import { Assistant, SYSTEM_PROMPT } from '../assistant/assistant.js';
 import { Interactions } from '../assistant/interactions.js';
-import { OpenAiCompatibleModel, type ChatModel } from '../assistant/model.js';
+import { ModelChoice } from '../assistant/model-choice.js';
+import type { ChatModel } from '../assistant/model.js';
 import { PracticeModel } from '../assistant/practice-model.js';
 import type { Config } from '../config.js';
 import { databaseSecret, type Database } from '../database.js';
@@ -31,7 +32,8 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
   const providers = configuredProviders(config);
   const codes = config.neonAuthUrl ? new NeonEmailCodes(config.neonAuthUrl, config.publicUrl) : null;
   const guards = overrides.guards ?? [injectionGuard, leakGuard(SYSTEM_PROMPT), ...(config.jev.apiKey ? [new JevGuard(config.jev)] : [])];
-  const chat = overrides.chat ?? (config.llm.enabled ? new OpenAiCompatibleModel(config.llm) : new PracticeModel());
+  const choice = config.llm.enabled ? await ModelChoice.load(db, config.llm) : null;
+  const chat = overrides.chat ?? choice ?? new PracticeModel();
   const assistant = new Assistant(chat, new GuardPipeline(guards), interactions);
 
   const forget = () => {
@@ -78,7 +80,7 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
   });
   api.use('/auth', authRoutes(providers, users, identify, { devLogin: config.devLogin, codes }));
   api.use('/assistant', assistantRoutes(assistant, quota, identify));
-  api.use('/admin', adminRoutes(users, interactions, config.llm));
+  api.use('/admin', adminRoutes(users, interactions, config.llm, choice));
   api.use((_req, res) => { res.status(404).json({ error: 'Not found.' }); });
   app.use('/api', api);
 
