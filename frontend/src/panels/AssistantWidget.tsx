@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, type Answer, type Outcome } from '../api';
+import { api, ApiError, type Answer, type Outcome, type Step } from '../api';
 import { QuotaMeter } from '../components/QuotaMeter';
+import { Feed } from '../state/feed';
 import { useGuide, useSession, useSimulator } from '../state/app-state';
 import { setUi, useUi } from '../state/ui';
 
-interface Turn { id: number; from: 'you' | 'assistant'; text: string; outcome?: Outcome | 'refused'; bytes?: number; guide?: Answer['guide'] }
+interface ToolUse { name: string; failed: boolean; bytes: number }
+interface Turn {
+  id: number; from: 'you' | 'assistant'; text: string; outcome?: Outcome | 'refused'; guide?: Answer['guide']; tools?: ToolUse[];
+  /** Set while the answer is being written: what the assistant is busy with. */
+  live?: string;
+}
+
+/** What each tool looks like to someone who has never heard of tools. */
+const TOOL_NAMES: Record<string, string> = {
+  read_display: 'Looked at the LCD', explain_byte: 'Looked up a byte', use_skill: 'Read a playbook', run_steps: 'Ran steps on the LCD',
+  list_displays: 'Looked at the LCD models', change_display: 'Swapped the LCD', start_display: 'Started the LCD', print_text: 'Printed text',
+  move_cursor: 'Moved the cursor', clear_display: 'Cleared the LCD', set_display: 'Set display and cursor', shift: 'Shifted the LCD',
+  define_character: 'Drew a character', send_byte: 'Sent a byte', start_guide: 'Prepared a guide',
+};
+const bytesIn = (steps: Step[]) => steps.reduce((n, s) => n + s.writes.length, 0);
 const IDEAS = ['Show me how to write my name', 'Write hello on line 2', 'What does 0x38 do?', 'Draw a heart', 'Why is nothing on my screen?'];
 
 /** The floating assistant, bottom right. The chat stays mounted so closing it keeps the conversation. */
@@ -44,26 +59,43 @@ function Chat({ open, onSignIn, onLog }: { open: boolean; onSignIn(): void; onLo
   const [conversation, setConversation] = useState(newId);
   const stream = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (stream.current) stream.current.scrollTop = turns.length ? stream.current.scrollHeight : 0; }, [turns, waiting]);
+  // Follow the answer, unless the reader has scrolled up to look at something.
+  const following = useRef(true);
+  useEffect(() => { if (stream.current && following.current) stream.current.scrollTop = turns.length ? stream.current.scrollHeight : 0; }, [turns]);
   useEffect(() => { if (open && matchMedia('(hover: hover)').matches) input.current?.focus(); }, [open]);
 
-  const add = (turn: Omit<Turn, 'id'>) => setTurns((all) => [...all, { ...turn, id: all.length }]);
+  const nextId = useRef(0);
   const ask = async (text: string) => {
     if (!text.trim() || waiting) return;
-    add({ from: 'you', text });
+    const id = nextId.current += 2;
+    const update = (change: (turn: Turn) => Partial<Turn>) => setTurns((all) => all.map((t) => (t.id === id ? { ...t, ...change(t) } : t)));
+    following.current = true;
+    setTurns((all) => [...all, { id: id - 1, from: 'you', text }, { id, from: 'assistant', text: '', live: 'Thinking…' }]);
     setMessage('');
     setWaiting(true);
+    const steps = new Feed<Step>();
+    let replay: Promise<void> | undefined;
     try {
-      const answer = await api.ask({ message: text, conversation, model: model.id, snapshot: sim.snapshot() });
+      const answer = await api.ask({ message: text, conversation, model: model.id, snapshot: sim.snapshot() }, (event) => {
+        if (event.type === 'text') return update((t) => ({ text: event.fresh ? event.text : t.text + event.text }));
+        if (event.type === 'preparing') return update(() => ({ live: event.tool === 'start_guide' ? 'Preparing a guide…' : 'Working on the LCD…' }));
+        update((t) => ({ live: 'Thinking…', tools: [...t.tools ?? [], { name: event.tool, failed: event.failed, bytes: bytesIn(event.steps) }] }));
+        if (event.steps.length === 0) return;
+        // The LCD moves as soon as the first bytes are known, not when the talking is over.
+        steps.add(...event.steps);
+        replay ??= sim.replay(steps);
+      });
       setQuota(answer.quota);
-      add({ from: 'assistant', text: answer.reply, outcome: answer.outcome, bytes: answer.steps.reduce((n, s) => n + s.writes.length, 0), guide: answer.guide });
-      await sim.replay(answer.steps);
+      update(() => ({ text: answer.reply, outcome: answer.outcome, guide: answer.guide, live: undefined }));
+      steps.end();
+      await replay;
       if (answer.guide) begin(answer.guide);
     } catch (error) {
       if (error instanceof ApiError && error.body.quota) setQuota(error.body.quota);
-      add({ from: 'assistant', text: (error as Error).message, outcome: 'refused' });
+      update(() => ({ text: (error as Error).message, outcome: 'refused', live: undefined }));
       setMessage(text);
     } finally {
+      steps.end();
       setWaiting(false);
     }
   };
@@ -76,17 +108,19 @@ function Chat({ open, onSignIn, onLog }: { open: boolean; onSignIn(): void; onLo
   return (
     <>
       <QuotaMeter />
-      <div className="chat-stream" role="log" aria-label="Conversation" ref={stream}>
+      <div className="chat-stream" role="log" aria-label="Conversation" ref={stream}
+        onScroll={(e) => { const s = e.currentTarget; following.current = s.scrollHeight - s.scrollTop - s.clientHeight < 40; }}>
         <p className="bubble system">Ask about the display, tell me what to do with it, or ask me to show you how. I can guide you on the page, one click at a time.</p>
         {turns.length === 0 && <div className="ideas">{IDEAS.map((idea) => <button key={idea} className="chip" disabled={out} onClick={() => void ask(idea)}>{idea}</button>)}</div>}
         {turns.map((t) => (
-          <div key={t.id} className={`bubble ${t.from}`} data-outcome={t.outcome}>
-            <span className="visually-hidden">{t.from === 'you' ? 'You' : 'Assistant'}: </span>{t.text}
+          <div key={t.id} className={`bubble ${t.from}`} data-outcome={t.outcome} data-live={t.live && t.text ? '' : undefined} aria-busy={!!t.live}>
+            <span className="visually-hidden">{t.from === 'you' ? 'You' : 'Assistant'}: </span>
+            {!!t.tools?.length && <ToolList tools={t.tools} onLog={onLog} />}
+            {t.text && <span className="words">{t.text}</span>}
+            {t.live && !t.text && <span className="thinking">{t.live}</span>}
             {t.guide && <button className="link" onClick={() => begin(t.guide!)}>Start this guide again</button>}
-            {!!t.bytes && <button className="link" onClick={onLog}>Sent {t.bytes} {t.bytes === 1 ? 'byte' : 'bytes'}. See the log</button>}
           </div>
         ))}
-        {waiting && <p className="bubble assistant thinking">Thinking…</p>}
       </div>
       <footer>
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); void ask(message); }}>
@@ -103,6 +137,20 @@ function Chat({ open, onSignIn, onLog }: { open: boolean; onSignIn(): void; onLo
         </p>
       </footer>
     </>
+  );
+}
+
+/** What the assistant did, in order. Bytes lead to the log, where each one is explained. */
+function ToolList({ tools, onLog }: { tools: ToolUse[]; onLog(): void }) {
+  return (
+    <ul className="tool-list">
+      {tools.map((tool, i) => (
+        <li key={i} data-failed={tool.failed || undefined}>
+          <span aria-hidden="true">{tool.failed ? '!' : '✓'}</span>{TOOL_NAMES[tool.name] ?? 'Used a tool'}{tool.failed && ' (did not work)'}
+          {tool.bytes > 0 && <button className="link" onClick={onLog} aria-label={`${tool.bytes} bytes sent. See the log`}>{tool.bytes} {tool.bytes === 1 ? 'byte' : 'bytes'}</button>}
+        </li>
+      ))}
+    </ul>
   );
 }
 

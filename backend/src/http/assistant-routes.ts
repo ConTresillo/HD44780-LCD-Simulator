@@ -3,6 +3,7 @@ import { models } from '@lcd/core';
 import { z } from 'zod';
 import type { Quota } from '../accounts/quota.js';
 import type { Assistant } from '../assistant/assistant.js';
+import type { AnswerEvent } from '../assistant/live-answer.js';
 import { allow, perMinute, type Identify } from './context.js';
 
 const byte = z.number().int().min(0).max(255);
@@ -37,9 +38,25 @@ export function assistantRoutes(assistant: Assistant, quota: Quota, identify: Id
     const body = Body.parse(req.body);
     const spend = await quota.spend(who, identify.network(req));
     if (!spend.ok) return void res.status(429).json({ error: FULL[spend.reason], quota: await quota.status(who) });
-    const { refund, ...answer } = await assistant.ask({ who, ...body });
-    if (refund) await spend.refund();
-    res.json({ ...answer, quota: await quota.status(who) });
+    const left = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) left.abort(); });
+    const answer = async (onEvent?: (event: AnswerEvent) => void) => {
+      const { refund, ...rest } = await assistant.ask({ who, ...body, gone: left.signal, ...(onEvent ? { onEvent } : {}) });
+      if (refund) await spend.refund();
+      return { ...rest, quota: await quota.status(who) };
+    };
+    if (req.get('accept') !== 'text/event-stream') return void res.json(await answer());
+
+    // The page asked to watch. Proxies must pass each event on at once, not collect them.
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' }).flushHeaders();
+    const send = (event: object) => { if (!res.destroyed) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+    try {
+      send({ type: 'done', ...await answer(send) });
+    } catch (error) {
+      console.error('[server]', error);
+      send({ type: 'error', error: 'Something went wrong on the server.' });
+    }
+    res.end();
   });
   return router;
 }

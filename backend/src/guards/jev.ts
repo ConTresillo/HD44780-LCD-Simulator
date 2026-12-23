@@ -56,11 +56,14 @@ const Reply = z.object({ answers: z.record(z.string(), z.object({ noul: z.number
 export class JevGuard implements Guard {
   readonly name = 'jev';
   readonly stages = ['input', 'output'] as const;
+  readonly live: 'end' | 'wait';
 
   constructor(
     private readonly options: { apiKey: string; model: string; required: boolean },
     private readonly request: typeof fetch = fetch,
-  ) {}
+  ) {
+    this.live = options.required ? 'wait' : 'end';
+  }
 
   async inspect(text: string, stage: Stage): Promise<Finding | null> {
     const questions = QUESTIONS[stage];

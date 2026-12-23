@@ -118,17 +118,19 @@ export class Simulator {
   }
 
   /** Plays back the tutor's bytes slowly enough to watch the pins change. */
-  async replay(steps: { model?: string; writes: Write[] }[]): Promise<void> {
-    const total = steps.reduce((n, s) => n + s.writes.length, 0);
-    const pace = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.min(REPLAY_MS, 4000 / Math.max(1, total));
+  async replay(steps: AsyncIterable<{ model?: string; writes: Write[] }>): Promise<void> {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     await this.whileRunning(async (signal) => {
-      for (const { model, writes } of steps) {
+      for await (const { model, writes } of steps) {
+        if (signal.aborted) return;
+        const pace = still ? 0 : Math.min(REPLAY_MS, 4000 / Math.max(1, writes.length));
         if (model) { this.connect(model); this.publish(); }
         for (const { rs, byte } of writes) {
           if (signal.aborted) return;
           this.driver.send(rs, byte);
           if (pace) { this.publish(); await wait(pace); }
         }
+        this.publish();
       }
     });
   }

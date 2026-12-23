@@ -12,6 +12,12 @@ export interface Finding {
 export interface Guard {
   readonly name: string;
   readonly stages: readonly Stage[];
+  /**
+   * How it treats a reply that is still being written. 'each': quick enough to check every new
+   * word. 'end': checks the finished reply, which is taken back if it fails. 'wait': nobody
+   * may see a word before it has checked them all.
+   */
+  readonly live?: 'each' | 'end' | 'wait';
   inspect(text: string, stage: Stage): Promise<Finding | null>;
 }
 
@@ -19,9 +25,15 @@ export interface Guard {
 export class GuardPipeline {
   constructor(private readonly guards: readonly Guard[]) {}
 
-  async inspect(text: string, stage: Stage): Promise<Finding | null> {
+  /** Whether a reply may be shown while it is being written. */
+  get canStream(): boolean {
+    return this.guards.every((g) => !g.stages.includes('output') || (g.live ?? 'wait') !== 'wait');
+  }
+
+  /** `unfinished` runs only the guards that can keep up with a reply being written. */
+  async inspect(text: string, stage: Stage, unfinished = false): Promise<Finding | null> {
     for (const guard of this.guards) {
-      if (!guard.stages.includes(stage)) continue;
+      if (!guard.stages.includes(stage) || (unfinished && guard.live !== 'each')) continue;
       const finding = await guard.inspect(text, stage);
       if (finding) return finding;
     }

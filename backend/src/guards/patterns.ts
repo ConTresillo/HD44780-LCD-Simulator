@@ -32,6 +32,7 @@ export function leakGuard(privatePrompt: string, window = 60): Guard {
   return {
     name: 'leak',
     stages: ['output'],
+    live: 'each',
     async inspect(text) {
       const plain = squash(text);
       // Two neighbouring pieces in a row means a real quote, not a shared phrase.

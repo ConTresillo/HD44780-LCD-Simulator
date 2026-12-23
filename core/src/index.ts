@@ -8,3 +8,4 @@ export * from './commands.js';
 export * from './guide.js';
 export * from './lessons.js';
 export * from './demos.js';
+export * from './events.js';

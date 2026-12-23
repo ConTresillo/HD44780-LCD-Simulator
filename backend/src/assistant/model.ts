@@ -1,5 +1,7 @@
+import { setTimeout as startTimer } from 'node:timers';
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
+import { readStream, type Live } from './streamed.js';
 
 /**
  * What else a provider attached, such as a model's thoughts. It goes back untouched, because
@@ -18,7 +20,7 @@ export interface Completion { content: string; toolCalls: ToolCall[]; tokens: nu
 export interface ChatModel {
   readonly practice: boolean;
   /** With `wrapUp` the model must answer in words. It still sees the tools, because providers check past calls against them. */
-  complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp?: boolean): Promise<Completion>;
+  complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp?: boolean, live?: Live): Promise<Completion>;
 }
 
 /** A model's thoughts, under the names providers use. After a tool call it needs them back to carry on. */
@@ -44,8 +46,10 @@ const Reply = z.object({
 class Unavailable extends Error {}
 const PASSING = (status: number) => status === 404 || status === 408 || status === 429 || status >= 500;
 const RETRY_MS = 2000;
-/** How long a model may take when another is waiting to stand in. */
-const PATIENCE_MS = 14_000;
+/** How long a model may stay silent when another is waiting to stand in. */
+const PATIENCE_MS = 8_000;
+/** The error's name once a model has begun. That work may be billed, so it must not look like a free failure. */
+export const UNFINISHED = 'UnfinishedAnswer';
 /** A model that was busy or stalled goes to the back of the queue for this long. */
 const REST_MS = 60_000;
 
@@ -60,36 +64,39 @@ export class OpenAiCompatibleModel implements ChatModel {
   /** `fallbacks` are asked in turn when the model is busy or gone. Alone, a model gets a second chance instead. */
   constructor(private readonly options: { apiKey: string; baseUrl: string; model: string; fallbacks: readonly string[]; patience?: number }) {}
 
-  async complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp = false): Promise<Completion> {
+  async complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp = false, live?: Live): Promise<Completion> {
     const names = [this.options.model, ...this.options.fallbacks];
     // Whoever started a question should finish it.
     const last = messages.findLast((m) => m.role === 'assistant' && m.extra);
     const starter = last?.role === 'assistant' ? last.extra!.from : undefined;
     const rank = (name: string) => ((this.resting.get(name) ?? 0) > Date.now() ? 2 : name === starter ? 0 : 1);
     const order = names.length > 1 ? [...names].sort((a, b) => rank(a) - rank(b)) : [names[0]!, names[0]!];
-    let stalled = false;
+    let begun = false;
     for (const [i, name] of order.entries()) {
+      const silence = new AbortController();
+      const timer = names.length > 1 && i < order.length - 1
+        ? startTimer(() => silence.abort(new DOMException('The model went silent.', 'TimeoutError')), this.options.patience ?? PATIENCE_MS) : undefined;
       try {
-        const hurry = names.length > 1 && i < order.length - 1 ? AbortSignal.any([signal, AbortSignal.timeout(this.options.patience ?? PATIENCE_MS)]) : signal;
-        return await this.ask(name, messages, tools, hurry, wrapUp);
+        return await this.ask(name, messages, tools, AbortSignal.any([signal, silence.signal]), wrapUp, live, () => { begun = true; timer?.refresh(); });
       } catch (caught) {
         const timedOut = (caught as Error).name === 'TimeoutError' && !signal.aborted;
         const error = timedOut ? new Unavailable('took too long') : caught as Error;
-        stalled ||= timedOut;
+        begun ||= timedOut;
+        live?.restart();
         if (error instanceof Unavailable) this.resting.set(name, Date.now() + REST_MS);
         if (!(error instanceof Unavailable) || i === order.length - 1) {
-          // A stalled model may still send a bill, so this must not look like a free failure.
-          if (stalled) error.name = 'TimeoutError';
-          throw error;
+          throw begun ? Object.assign(new Error(error.message), { name: UNFINISHED }) : error;
         }
         console.warn(`[assistant] ${name}: ${error.message.slice(0, 120)}`);
         if (order[i + 1] === name) await setTimeout(RETRY_MS, undefined, { signal });
+      } finally {
+        clearTimeout(timer);
       }
     }
     throw new Error('No model to ask.');
   }
 
-  private async ask(model: string, messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp: boolean): Promise<Completion> {
+  private async ask(model: string, messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp: boolean, live: Live | undefined, heard: () => void): Promise<Completion> {
     const { apiKey, baseUrl } = this.options;
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
@@ -97,6 +104,8 @@ export class OpenAiCompatibleModel implements ChatModel {
       headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
       body: JSON.stringify({
         model,
+        stream: true,
+        stream_options: { include_usage: true },
         // Thinking counts towards this too, so it leaves room for both.
         max_completion_tokens: 4000,
         messages: messages.map((m) => toWire(m, model)),
@@ -107,7 +116,9 @@ export class OpenAiCompatibleModel implements ChatModel {
       const problem = `Model returned ${response.status}: ${(await response.text()).slice(0, 300)}`;
       throw PASSING(response.status) ? new Unavailable(problem) : new Error(problem);
     }
-    const body = await response.json() as { choices?: unknown[] };
+    // A provider that cannot stream answers in one piece.
+    const streams = response.headers.get('content-type')?.includes('text/event-stream');
+    const body = await (streams ? readStream(response.body!, live, heard) : response.json()) as { choices?: unknown[] };
     const failure = [body, body.choices?.[0]].map((part) => Failure.safeParse(part)).find((r) => r.success);
     if (failure?.success) throw new Unavailable(`Model returned an error: ${failure.data.error.message.slice(0, 300)}`);
     const { choices, usage } = Reply.parse(body);
@@ -116,7 +127,8 @@ export class OpenAiCompatibleModel implements ChatModel {
     return {
       content: content ?? '',
       toolCalls: (tool_calls ?? []).map(({ id, function: f }) => ({ id, name: f.name, arguments: f.arguments })),
-      tokens: usage?.total_tokens ?? 0,
+      // The limits need a number, so without one it is guessed: about four letters to a token.
+      tokens: usage?.total_tokens ?? Math.ceil((JSON.stringify(messages).length + JSON.stringify(choices).length) / 4),
       extra: { from: model, message, calls },
     };
   }
