@@ -128,7 +128,9 @@ export class Assistant {
       console.error('[assistant]', (error as Error).message);
       const refund = tokens === 0 && (error as Error).name !== 'TimeoutError';
       const busy = /\b429\b|rate.?limit/i.test((error as Error).message);
-      const reply = refund ? busy ? 'The AI is busy right now. Try again in a minute. This one did not count towards your daily questions.' : 'I could not reach the AI model. This one did not count towards your daily questions.'
+      const free = refund ? ' This one did not count towards your daily questions.' : '';
+      const reply = busy ? `The AI is busy right now. Try again in a minute.${free}`
+        : refund ? `I could not reach the AI model.${free}`
         : 'The AI model did not finish its answer. Try asking in a shorter or different way.';
       return { ...await finish('failed', reply, (error as Error).message.slice(0, 300)), refund };
     } finally {

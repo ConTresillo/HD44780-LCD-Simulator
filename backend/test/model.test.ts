@@ -82,6 +82,13 @@ describe('AI provider', () => {
     expect((await ask()).content + (await ask()).content).toBe('hihi');
     expect(asked).toEqual(['slow/one', 'b/two', 'b/two']);
   });
+  it('says so when every model is busy, and gives the question back', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { site } = await provider([{ status: 429, error: { message: 'busy' } }], 'a/one,b/two');
+    const { body } = await site.browser().ask('hi');
+    expect(body.reply).toMatch(/busy right now.*did not count/);
+  });
   it('does not hammer a provider that refuses the key', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { got, site } = await provider([{ status: 401, error: { message: 'no' } }], 'a/one,b/two');
