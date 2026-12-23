@@ -21,9 +21,8 @@ const Env = z.object({
   TRUST_PROXY: count(0),
   CLIENT_IP_HEADER: text,
   LLM_API_KEY: text,
-  GROQ_API_KEY: text,
-  LLM_BASE_URL: z.url().default('https://api.groq.com/openai/v1'),
-  LLM_MODEL: z.string().default('openai/gpt-oss-120b'),
+  LLM_BASE_URL: z.union([z.literal(''), z.url()]).default(''),
+  LLM_MODEL: text,
   TYPESAFE_API_KEY: text,
   JEV_MODEL: z.string().default('jev-latest'),
   JEV_REQUIRED: flag,
@@ -42,6 +41,9 @@ const Env = z.object({
   AUTH_DEV_LOGIN: flag,
 });
 
+/** One key and hundreds of models. Any other provider works too: set LLM_BASE_URL and LLM_MODEL. */
+const OPENROUTER = { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-haiku-5.5' };
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(source: Record<string, string | undefined> = process.env) {
@@ -51,6 +53,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   const production = env.NODE_ENV === 'production';
   const onRender = env.RENDER_EXTERNAL_URL !== '';
   if (production && !env.DATABASE_URL) throw new Error('Set DATABASE_URL to a Postgres address (Neon gives you one).');
+  if (env.LLM_BASE_URL && !env.LLM_MODEL) throw new Error('Set LLM_MODEL too: LLM_BASE_URL points at a provider with its own model names.');
   const publicUrl = new URL(env.PUBLIC_URL ?? (env.RENDER_EXTERNAL_URL || 'http://localhost:5173'));
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(publicUrl.hostname);
   return {
@@ -63,7 +66,13 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     trustProxy: env.TRUST_PROXY,
     /** The header in which the host passes on the visitor's address, if it has one. */
     clientIpHeader: env.CLIENT_IP_HEADER || (onRender ? 'cf-connecting-ip' : ''),
-    llm: { apiKey: env.LLM_API_KEY || env.GROQ_API_KEY, baseUrl: env.LLM_BASE_URL.replace(/\/$/, ''), model: env.LLM_MODEL },
+    llm: {
+      apiKey: env.LLM_API_KEY,
+      baseUrl: (env.LLM_BASE_URL || OPENROUTER.baseUrl).replace(/\/$/, ''),
+      model: env.LLM_MODEL || OPENROUTER.model,
+      /** A provider on your own computer, such as Ollama, needs no key. */
+      enabled: env.LLM_API_KEY !== '' || env.LLM_BASE_URL !== '',
+    },
     jev: { apiKey: env.TYPESAFE_API_KEY, model: env.JEV_MODEL, required: env.JEV_REQUIRED },
     quota: {
       roles: { guest: env.QUOTA_GUEST, member: env.QUOTA_MEMBER, verified: env.QUOTA_VERIFIED, admin: env.QUOTA_ADMIN, blocked: 0 },

@@ -10,10 +10,10 @@ import type { Guard } from '../src/guards/guard.js';
 /** A model that plays back a script and remembers what it was sent. */
 export class FakeModel implements ChatModel {
   readonly practice = false;
-  readonly seen: { messages: Message[]; tools: string[] }[] = [];
+  readonly seen: { messages: Message[]; tools: string[]; wrapUp: boolean }[] = [];
   constructor(private readonly turns: (Partial<Completion> | Error)[]) {}
-  async complete(messages: readonly Message[], tools: readonly ToolSpec[]): Promise<Completion> {
-    this.seen.push({ messages: structuredClone([...messages]), tools: tools.map((t) => t.name) });
+  async complete(messages: readonly Message[], tools: readonly ToolSpec[], _signal?: AbortSignal, wrapUp = false): Promise<Completion> {
+    this.seen.push({ messages: structuredClone([...messages]), tools: tools.map((t) => t.name), wrapUp });
     const turn = this.turns.length > 1 ? this.turns.shift()! : this.turns[0]!;
     if (turn instanceof Error) throw turn;
     return { content: '', toolCalls: [], tokens: 10, ...turn };

@@ -9,7 +9,7 @@ const server = (await createApp(config, db)).listen(config.port, (error) => {
   if (error) throw error;
   console.log(`LCD Simulator on port ${config.port}, for ${config.publicUrl}`);
   console.log(`  database: ${config.database.url ? 'Postgres' : 'on this computer (set DATABASE_URL for Neon)'}`);
-  console.log(`  assistant: ${config.llm.apiKey ? config.llm.model : 'practice mode (set LLM_API_KEY for the real one)'}`);
+  console.log(`  assistant: ${config.llm.enabled ? `${config.llm.model} at ${new URL(config.llm.baseUrl).host}` : 'practice mode (set LLM_API_KEY for the real one)'}`);
   console.log(`  Jev guard: ${config.jev.apiKey ? config.jev.model : 'off (set TYPESAFE_API_KEY)'}`);
   console.log(`  sign-in by email: ${config.neonAuthUrl ? 'on' : 'off (set NEON_AUTH_URL)'}`);
   if (config.neonAuthUrl && config.adminEmails.length === 0) console.log('  nobody can open the admin page (set ADMIN_EMAILS)');

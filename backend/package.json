@@ -8,6 +8,7 @@
     "start": "tsx src/main.ts",
     "mcp": "tsx src/mcp/stdio.ts",
     "cli": "tsx src/cli.ts",
+    "check-ai": "tsx src/check-ai.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

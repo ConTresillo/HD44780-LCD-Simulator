@@ -59,7 +59,7 @@ export class Assistant {
   constructor(
     private readonly chat: ChatModel,
     private readonly guards: GuardPipeline,
-    private readonly log: Interactions,
+    private readonly log: Pick<Interactions, 'add' | 'recent'>,
   ) {}
 
   get practice(): boolean {
@@ -100,14 +100,13 @@ export class Assistant {
       const signal = AbortSignal.timeout(TIMEOUT_MS);
       let reply = '';
       for (let round = 0; round < MAX_ROUNDS; round++) {
-        // The last round gets no tools, so the model has to wrap up in words.
+        // In the last round the model may not call tools, so it has to wrap up in words.
         const last = round === MAX_ROUNDS - 1 || tools.length >= MAX_TOOL_CALLS || tokens >= MAX_TOKENS;
-        const offered = last ? [] : specs;
-        const turn = await this.chat.complete(messages, offered, signal);
+        const turn = await this.chat.complete(messages, specs, signal, last);
         tokens += turn.tokens;
         reply = turn.content;
         if (last || turn.toolCalls.length === 0) break;
-        messages.push({ role: 'assistant', content: turn.content, toolCalls: turn.toolCalls });
+        messages.push({ role: 'assistant', content: turn.content, toolCalls: turn.toolCalls, ...(turn.extra ? { extra: turn.extra } : {}) });
         for (const call of turn.toolCalls) {
           const { content, failed } = tools.length >= MAX_TOOL_CALLS
             ? { content: 'Tool limit reached. Explain what you have done so far.', failed: true }
@@ -117,7 +116,9 @@ export class Assistant {
         }
       }
 
-      reply = normalise(reply).slice(0, MAX_REPLY) || 'Done. Open the history to see each byte I sent.';
+      reply = normalise(reply).slice(0, MAX_REPLY);
+      if (!reply && session.steps.length === 0 && !guide) throw new Error('The model sent back an empty answer.');
+      reply ||= 'Done. Open the history to see each byte I sent.';
       const held = await this.guards.inspect([reply, ...guideText(guide)].join('\n'), 'output');
       if (held) return finish('blocked-output', held.message, `${held.guard}: ${held.reason}`);
       return finish('answered', reply, '', session.steps.filter((s) => s.writes.length > 0 || s.model), guide);

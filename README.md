@@ -24,13 +24,18 @@ to `backend/.env` and fill in what you want.
 
 | Setting | What it turns on |
 | --- | --- |
-| `LLM_API_KEY` | The assistant, using Groq or any OpenAI-compatible API (`LLM_BASE_URL`, `LLM_MODEL`) |
+| `LLM_API_KEY` | The assistant, through [OpenRouter](https://openrouter.ai/keys) |
+| `LLM_MODEL` | Which model it uses. Pick [one that supports tools](https://openrouter.ai/models?supported_parameters=tools) |
+| `LLM_BASE_URL` | Another provider with an OpenAI-style API, or one on your computer such as Ollama |
 | `TYPESAFE_API_KEY` | A second guardrail that uses TypeSafe AI's Jev model |
 | `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` and their secrets | Sign-in with Google or GitHub |
 | `ADMIN_EMAILS` | Who can open `/admin` |
 | `DATABASE_URL` | Keep accounts, quotas and questions in a Postgres database |
 | `NEON_AUTH_URL` | Sign-in with a code sent by email |
 | `AUTH_DEV_LOGIN=true` | Sign in as anyone, for testing on your own computer |
+
+After setting the key, `npm run check-ai` asks the model one question and says whether it
+works.
 
 Other commands: `npm test`, `npm run typecheck`, `npm run build`, `npm start`
 (serves the built site and API together), `npm run cli` (an LCD in the terminal).
@@ -150,7 +155,7 @@ and [Neon](https://neon.com):
 1. In Neon, create a project and turn on sign-in as above.
 2. In Render, choose New, Blueprint, and pick this repository. `render.yaml` has the setup.
 3. Render asks for `DATABASE_URL` (Neon, Connect), `NEON_AUTH_URL`, `ADMIN_EMAILS` and
-   `LLM_API_KEY`.
+   `LLM_API_KEY` and `LLM_MODEL`.
 4. In Neon, add the site's address, with `https://`, as a trusted domain.
 
 A free Render server sleeps after 15 quiet minutes and takes about a minute to wake.

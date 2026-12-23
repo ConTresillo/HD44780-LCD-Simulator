@@ -31,7 +31,7 @@ export async function createApp(config: Config, db: Database, overrides: { chat?
   const providers = configuredProviders(config);
   const codes = config.neonAuthUrl ? new NeonEmailCodes(config.neonAuthUrl, config.publicUrl) : null;
   const guards = overrides.guards ?? [injectionGuard, leakGuard(SYSTEM_PROMPT), ...(config.jev.apiKey ? [new JevGuard(config.jev)] : [])];
-  const chat = overrides.chat ?? (config.llm.apiKey ? new OpenAiCompatibleModel(config.llm) : new PracticeModel());
+  const chat = overrides.chat ?? (config.llm.enabled ? new OpenAiCompatibleModel(config.llm) : new PracticeModel());
   const assistant = new Assistant(chat, new GuardPipeline(guards), interactions);
 
   const forget = () => {
