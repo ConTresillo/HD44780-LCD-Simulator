@@ -1,13 +1,18 @@
+import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 
-/** `extra` is whatever else the provider attached. It goes back untouched; some models refuse to continue without it. */
-export interface ToolCall { id: string; name: string; arguments: string; extra?: Record<string, unknown> }
+/**
+ * What else a provider attached, such as a model's thoughts. It goes back untouched, because
+ * some models refuse to continue without it, but only to the model it came from.
+ */
+export interface Extra { from: string; message: Record<string, unknown>; calls: Record<string, unknown>[] }
+export interface ToolCall { id: string; name: string; arguments: string }
 export type Message =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; extra?: Record<string, unknown> }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; extra?: Extra }
   | { role: 'tool'; toolCallId: string; content: string };
 export interface ToolSpec { name: string; description: string; parameters: unknown }
-export interface Completion { content: string; toolCalls: ToolCall[]; tokens: number; extra?: Record<string, unknown> }
+export interface Completion { content: string; toolCalls: ToolCall[]; tokens: number; extra?: Extra }
 
 /** Anything that can hold a conversation and ask for tools. */
 export interface ChatModel {
@@ -35,16 +40,40 @@ const Reply = z.object({
   usage: z.object({ total_tokens: z.number() }).nullish(),
 });
 
+/** A problem with this model right now, where another one may well answer. A wrong key is not. */
+class Unavailable extends Error {}
+const PASSING = (status: number) => status === 404 || status === 408 || status === 429 || status >= 500;
+const RETRY_MS = 2000;
+
 /**
  * Works with OpenRouter and anything else that speaks this format: OpenAI, Gemini,
  * DeepSeek, Groq, Ollama. It sends only what they all take, so no temperature.
  */
 export class OpenAiCompatibleModel implements ChatModel {
   readonly practice = false;
-  constructor(private readonly options: { apiKey: string; baseUrl: string; model: string }) {}
+  /** `fallbacks` are asked in turn when the model is busy or gone. Alone, a model gets a second chance instead. */
+  constructor(private readonly options: { apiKey: string; baseUrl: string; model: string; fallbacks: readonly string[] }) {}
 
   async complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp = false): Promise<Completion> {
-    const { apiKey, baseUrl, model } = this.options;
+    const names = [this.options.model, ...this.options.fallbacks];
+    // Whoever started a question should finish it.
+    const last = messages.findLast((m) => m.role === 'assistant' && m.extra);
+    const first = last?.role === 'assistant' ? last.extra!.from : names[0]!;
+    const order = names.length > 1 ? [first, ...names.filter((n) => n !== first)] : [first, first];
+    for (const [i, name] of order.entries()) {
+      try {
+        return await this.ask(name, messages, tools, signal, wrapUp);
+      } catch (error) {
+        if (!(error instanceof Unavailable) || i === order.length - 1) throw error;
+        console.warn(`[assistant] ${name}: ${error.message.slice(0, 120)}`);
+        if (order[i + 1] === name) await setTimeout(RETRY_MS, undefined, { signal });
+      }
+    }
+    throw new Error('No model to ask.');
+  }
+
+  private async ask(model: string, messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp: boolean): Promise<Completion> {
+    const { apiKey, baseUrl } = this.options;
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       signal,
@@ -53,31 +82,36 @@ export class OpenAiCompatibleModel implements ChatModel {
         model,
         // Thinking counts towards this too, so it leaves room for both.
         max_completion_tokens: 4000,
-        messages: messages.map(toWire),
+        messages: messages.map((m) => toWire(m, model)),
         ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })), tool_choice: wrapUp ? 'none' : 'auto' } : {}),
       }),
     });
-    if (!response.ok) throw new Error(`Model returned ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    if (!response.ok) {
+      const problem = `Model returned ${response.status}: ${(await response.text()).slice(0, 300)}`;
+      throw PASSING(response.status) ? new Unavailable(problem) : new Error(problem);
+    }
     const body = await response.json() as { choices?: unknown[] };
     const failure = [body, body.choices?.[0]].map((part) => Failure.safeParse(part)).find((r) => r.success);
-    if (failure?.success) throw new Error(`Model returned an error: ${failure.data.error.message.slice(0, 300)}`);
+    if (failure?.success) throw new Unavailable(`Model returned an error: ${failure.data.error.message.slice(0, 300)}`);
     const { choices, usage } = Reply.parse(body);
-    const { content, tool_calls, ...extra } = choices[0]!.message;
+    const { content, tool_calls, ...message } = choices[0]!.message;
+    const calls = (tool_calls ?? []).map(({ id: _id, function: _function, ...rest }) => rest);
     return {
       content: content ?? '',
-      toolCalls: (tool_calls ?? []).map(({ id, function: f, ...rest }) => ({ id, name: f.name, arguments: f.arguments, extra: rest })),
+      toolCalls: (tool_calls ?? []).map(({ id, function: f }) => ({ id, name: f.name, arguments: f.arguments })),
       tokens: usage?.total_tokens ?? 0,
-      extra,
+      extra: { from: model, message, calls },
     };
   }
 }
 
-function toWire(message: Message) {
+function toWire(message: Message, model: string) {
   if (message.role === 'tool') return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
   if (message.role === 'assistant' && message.toolCalls?.length) {
+    const own = message.extra?.from === model ? message.extra : undefined;
     return {
-      ...message.extra, role: 'assistant', content: message.content,
-      tool_calls: message.toolCalls.map((c) => ({ ...c.extra, id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })),
+      ...own?.message, role: 'assistant', content: message.content,
+      tool_calls: message.toolCalls.map((c, i) => ({ ...own?.calls[i], id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })),
     };
   }
   return { role: message.role, content: message.content };

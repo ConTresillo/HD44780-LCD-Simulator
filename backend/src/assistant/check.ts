@@ -32,7 +32,9 @@ const CAUSES: [RegExp, string][] = [
 ];
 
 /** Asks a model one real question through the same path a visitor uses, and looks at the LCD afterwards. */
-export async function checkModel(llm: Config['llm']): Promise<ModelCheck> {
+export async function checkModel(settings: Config['llm']): Promise<ModelCheck> {
+  // The named model alone: a stand-in answering for it would hide the problem.
+  const llm = { ...settings, fallbacks: [] };
   const seen = { tools: [] as string[], tokens: 0, reason: '' };
   const assistant = new Assistant(new OpenAiCompatibleModel(llm), new GuardPipeline([injectionGuard, leakGuard(SYSTEM_PROMPT)]), {
     add: async ({ tools, tokens, reason }) => { Object.assign(seen, { tokens, reason, tools: tools.map((t) => t.name + (t.failed ? ' (failed)' : '')) }); },

@@ -8,19 +8,21 @@ const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); vi.restoreAllMocks(); });
 
 /** Plays a provider: gives the scripted replies in turn and keeps what it was sent. */
-async function provider(replies: object[]) {
+async function provider(replies: object[], LLM_MODEL = 'some/model') {
   const got: { body: any; key: string | undefined }[] = [];
   const server = createServer((req, res) => {
     let text = '';
     req.on('data', (d) => { text += d; }).on('end', () => {
       got.push({ body: JSON.parse(text), key: req.headers.authorization });
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(replies[Math.min(got.length, replies.length) - 1]));
+      const reply = replies[Math.min(got.length, replies.length) - 1] as { status?: number };
+      res.statusCode = reply.status ?? 200;
+      res.end(JSON.stringify(reply));
     });
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
-  const site = await start({ LLM_BASE_URL: url, LLM_MODEL: 'some/model' });
+  const site = await start({ LLM_BASE_URL: url, LLM_MODEL });
   closers.push(site.close, () => { server.closeAllConnections(); server.close(); });
   return { got, site };
 }
@@ -51,6 +53,26 @@ describe('AI provider', () => {
     const { body } = await site.browser().ask('hello');
     expect(body).toMatchObject({ outcome: 'failed', quota: { used: 0 } });
   });
+  it('moves to the next model when one is busy, and stays with it for the question', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { got, site } = await provider([
+      { status: 429, error: { message: 'busy' } },
+      says({ content: null, reasoning_details: ['b thought this'], tool_calls: [start_display] }),
+      { status: 503, error: { message: 'down' } },
+      says({ content: 'It is on.' }),
+    ], 'a/one, b/two');
+    expect((await site.browser().ask('turn it on')).body).toMatchObject({ outcome: 'answered', reply: 'It is on.' });
+    expect(got.map((g) => g.body.model)).toEqual(['a/one', 'b/two', 'b/two', 'a/one']);
+    // One model's private thoughts mean nothing to another, and could be refused.
+    expect(got[2]!.body.messages.at(-2)).toHaveProperty('reasoning_details');
+    expect(got[3]!.body.messages.at(-2)).not.toHaveProperty('reasoning_details');
+  });
+  it('does not hammer a provider that refuses the key', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { got, site } = await provider([{ status: 401, error: { message: 'no' } }], 'a/one,b/two');
+    expect((await site.browser().ask('hi')).body.outcome).toBe('failed');
+    expect(got).toHaveLength(1);
+  });
   it('lets an admin, and nobody else, test a model by name', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const steps = JSON.stringify({ steps: [{ do: 'start' }, { do: 'print', text: 'HELLO', row: 1, col: 0 }] });
@@ -77,7 +99,8 @@ describe('AI provider', () => {
   it('uses OpenRouter unless told otherwise', () => {
     expect(loadConfig({}).llm.enabled).toBe(false);
     expect(loadConfig({ LLM_API_KEY: 'k' }).llm).toMatchObject({ enabled: true, baseUrl: 'https://openrouter.ai/api/v1' });
-    expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b' }).llm.model).toBe('a/b');
+    expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b' }).llm).toMatchObject({ model: 'a/b', fallbacks: [] });
+    expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b:free, c/d' }).llm).toMatchObject({ model: 'a/b:free', fallbacks: ['c/d', 'openrouter/free'] });
     expect(() => loadConfig({ LLM_BASE_URL: 'http://localhost:11434/v1' })).toThrow(/LLM_MODEL/);
   });
 });

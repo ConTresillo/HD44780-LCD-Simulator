@@ -42,7 +42,7 @@ const Env = z.object({
 });
 
 /** One key and hundreds of models. Any other provider works too: set LLM_BASE_URL and LLM_MODEL. */
-const OPENROUTER = { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-haiku-5.5' };
+const OPENROUTER = { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-haiku-5.5', anyFree: 'openrouter/free' };
 
 export type Config = ReturnType<typeof loadConfig>;
 
@@ -54,6 +54,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   const onRender = env.RENDER_EXTERNAL_URL !== '';
   if (production && !env.DATABASE_URL) throw new Error('Set DATABASE_URL to a Postgres address (Neon gives you one).');
   if (env.LLM_BASE_URL && !env.LLM_MODEL) throw new Error('Set LLM_MODEL too: LLM_BASE_URL points at a provider with its own model names.');
+  const llmUrl = (env.LLM_BASE_URL || OPENROUTER.baseUrl).replace(/\/$/, '');
+  const [llmModel = OPENROUTER.model, ...llmSpares] = env.LLM_MODEL.split(',').map((m) => m.trim()).filter(Boolean);
+  // Free models are often busy. OpenRouter can pick another free one that has tools, at no cost.
+  if (llmUrl === OPENROUTER.baseUrl && llmModel.endsWith(':free')) llmSpares.push(OPENROUTER.anyFree);
   const publicUrl = new URL(env.PUBLIC_URL ?? (env.RENDER_EXTERNAL_URL || 'http://localhost:5173'));
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(publicUrl.hostname);
   return {
@@ -68,8 +72,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     clientIpHeader: env.CLIENT_IP_HEADER || (onRender ? 'cf-connecting-ip' : ''),
     llm: {
       apiKey: env.LLM_API_KEY,
-      baseUrl: (env.LLM_BASE_URL || OPENROUTER.baseUrl).replace(/\/$/, ''),
-      model: env.LLM_MODEL || OPENROUTER.model,
+      baseUrl: llmUrl,
+      model: llmModel,
+      fallbacks: llmSpares,
       /** A provider on your own computer, such as Ollama, needs no key. */
       enabled: env.LLM_API_KEY !== '' || env.LLM_BASE_URL !== '',
     },

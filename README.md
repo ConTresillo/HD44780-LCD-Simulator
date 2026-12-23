@@ -25,7 +25,7 @@ to `backend/.env` and fill in what you want.
 | Setting | What it turns on |
 | --- | --- |
 | `LLM_API_KEY` | The assistant, through [OpenRouter](https://openrouter.ai/keys) |
-| `LLM_MODEL` | Which model it uses. Pick [one that supports tools](https://openrouter.ai/models?supported_parameters=tools) |
+| `LLM_MODEL` | Which model it uses. Pick [one that supports tools](https://openrouter.ai/models?supported_parameters=tools). Several, separated by commas, are tried in turn when one is busy; after a `:free` model any other free one is |
 | `LLM_BASE_URL` | Another provider with an OpenAI-style API, or one on your computer such as Ollama |
 | `TYPESAFE_API_KEY` | A second guardrail that uses TypeSafe AI's Jev model |
 | `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` and their secrets | Sign-in with Google or GitHub |
