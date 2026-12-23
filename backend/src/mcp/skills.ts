@@ -25,7 +25,7 @@ export const SKILLS: readonly Skill[] = [
   { id: 'custom-characters', title: 'Draw custom characters', when: 'drawing an icon, a symbol or a small picture',
     how: `1. A character is 8 rows of 5 pixels. Each row is a number 0-31: the left pixel is 16, then 8, 4, 2, 1. Keep the last row 0 so the cursor line stays free.
 2. There are 8 slots (0-7). Redefining a slot changes every copy of it already on the screen.
-3. In one run_steps call: a character step to store it, then a print step with \\u0000 to \\u0007 to show it.
+3. In one run_steps call: a character step to store it, then a print step with its slot in braces to show it: "{0}" for slot 0, "I {0} LCD" inside text.
 4. Ready to use: ${Object.entries(GLYPHS).map(([name, rows]) => `${name} [${rows.join(',')}]`).join('; ')}.` },
   { id: 'scroll', title: 'Show long text', when: 'text is longer than the line, or should move',
     how: `1. With two lines, each line has 40 places in memory and the glass shows only the first few. Print up to 40 characters on one row.

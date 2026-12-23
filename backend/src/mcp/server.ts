@@ -11,6 +11,16 @@ const rs = z.union([z.literal(0), z.literal(1), z.boolean()]).transform((v): 0 |
 
 const place = { row: z.number().int().min(0).max(3), col: z.number().int().min(0).max(39) };
 const glyph = z.array(z.number().int().min(0).max(31)).length(8);
+/**
+ * Turns {0} to {7} into the custom characters. Models often garble the invisible
+ * characters those really are, so they get a form they can write, and hear about a bad one.
+ */
+function withDrawings(text: string): string {
+  const words = text.replace(/\{([0-7])\}/g, (_, slot: string) => String.fromCharCode(Number(slot)));
+  if (/[\u0008-\u001f\u007f-\u009f]/.test(words)) throw new Error('The text has an invisible character the LCD cannot show. Nothing was printed. For a custom character write {0} to {7}.');
+  return words;
+}
+
 /** Everything the single tools do, as steps that can go in one call. */
 const Job = z.array(z.discriminatedUnion('do', [
   z.object({ do: z.literal('start') }),
@@ -92,7 +102,8 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
     return text({ byte: hex(b), binary: b.toString(2).padStart(8, '0'), ...decoded });
   });
 
-  const printAt = (words: string, row?: number, col?: number) => {
+  const printAt = (written: string, row?: number, col?: number) => {
+    const words = withDrawings(written);
     if (row !== undefined || col !== undefined) session.driver.moveTo(row ?? 0, col ?? 0);
     session.driver.print(words);
   };
@@ -104,7 +115,7 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
 
   server.registerTool('run_steps', {
     ...changes, inputSchema: { steps: Job },
-    description: 'Do a whole job in one call, up to 20 steps in order. Prefer this over calling the single tools one after another. "start" runs start-up and clears; "print" takes row and col from 0; "character" stores a 5x8 drawing, printed later as \\u0000 to \\u0007.',
+    description: 'Do a whole job in one call, up to 20 steps in order. Prefer this over calling the single tools one after another. "start" runs start-up and clears; "print" takes row and col from 0; "character" stores a 5x8 drawing, printed later as {0} to {7}, for example "I {0} LCD".',
   }, async ({ steps }) => act('run_steps', () => steps.forEach((s, i) => {
     const { driver } = session;
     try {
@@ -136,7 +147,7 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
     async () => act('start_display', () => session.driver.begin()));
 
   server.registerTool('print_text', {
-    ...changes, description: 'Print text. Give row and col (from 0) to position it first; otherwise it continues at the cursor. Custom characters are written as \\u0000 to \\u0007.',
+    ...changes, description: 'Print text. Give row and col (from 0) to position it first; otherwise it continues at the cursor. Custom characters are written as {0} to {7}.',
     inputSchema: { text: z.string().min(1).max(160), row: z.number().int().min(0).max(3).optional(), col: z.number().int().min(0).max(39).optional() },
   }, async ({ text: words, row, col }) => act('print_text', () => printAt(words, row, col)));
 
@@ -155,7 +166,7 @@ export function createLcdMcpServer(session: LcdSession, { longLived = false, onG
   }, async ({ what, direction, times }) => act('shift', () => session.driver.shift(what, direction, times)));
 
   server.registerTool('define_character', {
-    ...changes, description: 'Draw a custom 5x8 character into slot 0-7. rows is 8 numbers 0-31, top to bottom; bit 4 is the left pixel. Print it afterwards with print_text using \\u0000-\\u0007.',
+    ...changes, description: 'Draw a custom 5x8 character into slot 0-7. rows is 8 numbers 0-31, top to bottom; bit 4 is the left pixel. Print it afterwards with print_text as {0} to {7}.',
     inputSchema: { slot: z.number().int().min(0).max(7), rows: glyph },
   }, async ({ slot, rows }) => act('define_character', () => session.driver.defineCharacter(slot, rows)));
 

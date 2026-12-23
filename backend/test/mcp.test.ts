@@ -43,6 +43,10 @@ describe('MCP server', () => {
       { do: 'display', cursor: true },
     ]));
     expect(done.now.screen).toEqual(['    I ① LCDs    ', '65%!            ']);
+    // The way a model can write it, and what it hears when it sends garbage instead.
+    expect(text(await job([{ do: 'print', text: '{0}{7}{8}', row: 0, col: 0 }])).now.screen[0]).toBe('①⑧{8} ① LCDs    ');
+    const garbled = await job([{ do: 'print', text: '\u007f', row: 0, col: 0 }]) as { isError: boolean; content: { text: string }[] };
+    expect([garbled.isError, garbled.content[0]!.text]).toEqual([true, expect.stringMatching(/\{0\} to \{7\}/)]);
     expect(done.now.cursor).toBe('on');
     const failed = await job([{ do: 'clear' }, { do: 'print', text: 'x', row: 3, col: 0 }]);
     expect(failed.isError).toBe(true);
