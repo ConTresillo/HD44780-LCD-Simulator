@@ -17,7 +17,7 @@ const MAX_TOOL_CALLS = 12;
 const MAX_TOKENS = 40_000;
 const REMEMBERED_TURNS = 5;
 const MAX_REPLY = 2000;
-const TIMEOUT_MS = 45_000;
+const TIMEOUT_MS = 60_000;
 
 export const SYSTEM_PROMPT = `You are the tutor inside an HD44780 character LCD simulator. The learner is a beginner who finds these displays confusing.
 

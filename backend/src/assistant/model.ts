@@ -44,6 +44,10 @@ const Reply = z.object({
 class Unavailable extends Error {}
 const PASSING = (status: number) => status === 404 || status === 408 || status === 429 || status >= 500;
 const RETRY_MS = 2000;
+/** How long a model may take when another is waiting to stand in. */
+const PATIENCE_MS = 14_000;
+/** A model that was busy or stalled goes to the back of the queue for this long. */
+const REST_MS = 60_000;
 
 /**
  * Works with OpenRouter and anything else that speaks this format: OpenAI, Gemini,
@@ -51,20 +55,33 @@ const RETRY_MS = 2000;
  */
 export class OpenAiCompatibleModel implements ChatModel {
   readonly practice = false;
+  private readonly resting = new Map<string, number>();
+
   /** `fallbacks` are asked in turn when the model is busy or gone. Alone, a model gets a second chance instead. */
-  constructor(private readonly options: { apiKey: string; baseUrl: string; model: string; fallbacks: readonly string[] }) {}
+  constructor(private readonly options: { apiKey: string; baseUrl: string; model: string; fallbacks: readonly string[]; patience?: number }) {}
 
   async complete(messages: readonly Message[], tools: readonly ToolSpec[], signal: AbortSignal, wrapUp = false): Promise<Completion> {
     const names = [this.options.model, ...this.options.fallbacks];
     // Whoever started a question should finish it.
     const last = messages.findLast((m) => m.role === 'assistant' && m.extra);
-    const first = last?.role === 'assistant' ? last.extra!.from : names[0]!;
-    const order = names.length > 1 ? [first, ...names.filter((n) => n !== first)] : [first, first];
+    const starter = last?.role === 'assistant' ? last.extra!.from : undefined;
+    const rank = (name: string) => ((this.resting.get(name) ?? 0) > Date.now() ? 2 : name === starter ? 0 : 1);
+    const order = names.length > 1 ? [...names].sort((a, b) => rank(a) - rank(b)) : [names[0]!, names[0]!];
+    let stalled = false;
     for (const [i, name] of order.entries()) {
       try {
-        return await this.ask(name, messages, tools, signal, wrapUp);
-      } catch (error) {
-        if (!(error instanceof Unavailable) || i === order.length - 1) throw error;
+        const hurry = names.length > 1 && i < order.length - 1 ? AbortSignal.any([signal, AbortSignal.timeout(this.options.patience ?? PATIENCE_MS)]) : signal;
+        return await this.ask(name, messages, tools, hurry, wrapUp);
+      } catch (caught) {
+        const timedOut = (caught as Error).name === 'TimeoutError' && !signal.aborted;
+        const error = timedOut ? new Unavailable('took too long') : caught as Error;
+        stalled ||= timedOut;
+        if (error instanceof Unavailable) this.resting.set(name, Date.now() + REST_MS);
+        if (!(error instanceof Unavailable) || i === order.length - 1) {
+          // A stalled model may still send a bill, so this must not look like a free failure.
+          if (stalled) error.name = 'TimeoutError';
+          throw error;
+        }
         console.warn(`[assistant] ${name}: ${error.message.slice(0, 120)}`);
         if (order[i + 1] === name) await setTimeout(RETRY_MS, undefined, { signal });
       }

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OpenAiCompatibleModel } from '../src/assistant/model.js';
 import { loadConfig } from '../src/config.js';
 import { start } from './helpers.js';
 
@@ -67,6 +68,20 @@ describe('AI provider', () => {
     expect(got[2]!.body.messages.at(-2)).toHaveProperty('reasoning_details');
     expect(got[3]!.body.messages.at(-2)).not.toHaveProperty('reasoning_details');
   });
+  it('gives up on a stalled model, and asks it last next time', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const asked: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      const { model } = JSON.parse(String(init!.body));
+      asked.push(model);
+      if (model !== 'slow/one') return Promise.resolve(Response.json(says({ content: 'hi' })));
+      return new Promise((_, no) => init!.signal!.addEventListener('abort', () => no(init!.signal!.reason)));
+    });
+    const chat = new OpenAiCompatibleModel({ apiKey: 'k', baseUrl: 'https://x.test', model: 'slow/one', fallbacks: ['b/two'], patience: 50 });
+    const ask = () => chat.complete([{ role: 'user', content: 'x' }], [], AbortSignal.timeout(3000));
+    expect((await ask()).content + (await ask()).content).toBe('hihi');
+    expect(asked).toEqual(['slow/one', 'b/two', 'b/two']);
+  });
   it('does not hammer a provider that refuses the key', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { got, site } = await provider([{ status: 401, error: { message: 'no' } }], 'a/one,b/two');
@@ -100,7 +115,7 @@ describe('AI provider', () => {
     expect(loadConfig({}).llm.enabled).toBe(false);
     expect(loadConfig({ LLM_API_KEY: 'k' }).llm).toMatchObject({ enabled: true, baseUrl: 'https://openrouter.ai/api/v1' });
     expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b' }).llm).toMatchObject({ model: 'a/b', fallbacks: [] });
-    expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b:free, c/d' }).llm).toMatchObject({ model: 'a/b:free', fallbacks: ['c/d', 'openrouter/free'] });
+    expect(loadConfig({ LLM_API_KEY: 'k', LLM_MODEL: 'a/b:free, c/d' }).llm).toMatchObject({ model: 'a/b:free', fallbacks: ['c/d', 'prime-intellect/intellect-4:free', 'nvidia/nemotron-3.5-lightning:free', 'openrouter/free'] });
     expect(() => loadConfig({ LLM_BASE_URL: 'http://localhost:11434/v1' })).toThrow(/LLM_MODEL/);
   });
 });

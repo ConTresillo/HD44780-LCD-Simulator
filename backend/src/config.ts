@@ -42,7 +42,11 @@ const Env = z.object({
 });
 
 /** One key and hundreds of models. Any other provider works too: set LLM_BASE_URL and LLM_MODEL. */
-const OPENROUTER = { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-haiku-5.5', anyFree: 'openrouter/free' };
+const OPENROUTER = {
+  baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-haiku-5.5',
+  /** Stand-ins for a busy free model: the quickest ones with tools, then whatever OpenRouter finds. */
+  free: ['prime-intellect/intellect-4:free', 'nvidia/nemotron-3.5-lightning:free', 'openrouter/free'],
+};
 
 export type Config = ReturnType<typeof loadConfig>;
 
@@ -56,8 +60,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   if (env.LLM_BASE_URL && !env.LLM_MODEL) throw new Error('Set LLM_MODEL too: LLM_BASE_URL points at a provider with its own model names.');
   const llmUrl = (env.LLM_BASE_URL || OPENROUTER.baseUrl).replace(/\/$/, '');
   const [llmModel = OPENROUTER.model, ...llmSpares] = env.LLM_MODEL.split(',').map((m) => m.trim()).filter(Boolean);
-  // Free models are often busy. OpenRouter can pick another free one that has tools, at no cost.
-  if (llmUrl === OPENROUTER.baseUrl && llmModel.endsWith(':free')) llmSpares.push(OPENROUTER.anyFree);
+  if (llmUrl === OPENROUTER.baseUrl && llmModel.endsWith(':free')) llmSpares.push(...OPENROUTER.free.filter((m) => m !== llmModel));
   const publicUrl = new URL(env.PUBLIC_URL ?? (env.RENDER_EXTERNAL_URL || 'http://localhost:5173'));
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(publicUrl.hostname);
   return {

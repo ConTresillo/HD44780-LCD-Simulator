@@ -25,7 +25,7 @@ to `backend/.env` and fill in what you want.
 | Setting | What it turns on |
 | --- | --- |
 | `LLM_API_KEY` | The assistant, through [OpenRouter](https://openrouter.ai/keys) |
-| `LLM_MODEL` | Which model it uses. Pick [one that supports tools](https://openrouter.ai/models?supported_parameters=tools). Several, separated by commas, are tried in turn when one is busy; after a `:free` model any other free one is |
+| `LLM_MODEL` | Which model it uses. Pick [one that supports tools](https://openrouter.ai/models?supported_parameters=tools). Several, separated by commas, are tried in turn when one is busy; after a `:free` model, other free ones are |
 | `LLM_BASE_URL` | Another provider with an OpenAI-style API, or one on your computer such as Ollama |
 | `TYPESAFE_API_KEY` | A second guardrail that uses TypeSafe AI's Jev model |
 | `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` and their secrets | Sign-in with Google or GitHub |
@@ -116,7 +116,7 @@ when the parts you name change, which keeps hovering fast.
 | Admin | 500 | Verified email listed in `ADMIN_EMAILS`, or promoted by an admin |
 
 One message counts once, however many times the AI thinks or uses a tool for it. Inside
-a question it is held to 6 rounds, 12 tool calls, 40,000 tokens and 45 seconds.
+a question it is held to 6 rounds, 12 tool calls, 40,000 tokens and a minute.
 
 All limits are settings. There is also a cap per network for guests and one for the
 whole site. Days end at midnight UTC. A question that fails is given back; one that
